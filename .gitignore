@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+director-config.json
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
