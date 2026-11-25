@@ -9,6 +9,7 @@ import {
   formatFlagBadge,
   formatLapLabel,
   formatLightBadge,
+  formatLiveOverlayPill,
   formatRelativeAge,
   formatReplayProgress,
   formatWeatherLine,
@@ -111,19 +112,10 @@ function renderLiveSnapshot(live, health) {
   }
 
   const loPill = el('pill-liveoverlay')
-  if (health?.liveOverlay?.enabled === false) {
-    loPill.textContent = 'LiveOverlay: Disabled'
-    loPill.className = 'pill'
-  } else if (health?.liveOverlay?.reachable === true) {
-    loPill.textContent = `LiveOverlay: OK (${health.liveOverlay.pushCount})`
-    loPill.className = 'pill green'
-  } else if (health?.liveOverlay?.reachable === false) {
-    loPill.textContent = 'LiveOverlay: Unreachable'
-    loPill.className = 'pill red'
-  } else {
-    loPill.textContent = 'LiveOverlay: Standby'
-    loPill.className = 'pill'
-  }
+  const loInfo = formatLiveOverlayPill(health?.liveOverlay)
+  loPill.textContent = loInfo.text
+  loPill.className = loInfo.tone ? `pill ${loInfo.tone}` : 'pill'
+  loPill.title = loInfo.title
 
   const banner = el('live-banner')
   banner.className = `live-banner tone-${flagInfo.tone}`

@@ -124,6 +124,35 @@ export function summarizeTopicHealth(topicHealth) {
     })
 }
 
+export function formatLiveOverlayPill(liveOverlay) {
+  if (!liveOverlay || typeof liveOverlay !== 'object') {
+    return { text: 'LiveOverlay: Standby', tone: '', title: '' }
+  }
+  if (liveOverlay.enabled === false) {
+    return { text: 'LiveOverlay: Disabled', tone: '', title: '' }
+  }
+  if (liveOverlay.reachable === true) {
+    return { text: `LiveOverlay: OK (${liveOverlay.pushCount ?? 0})`, tone: 'green', title: '' }
+  }
+  if (liveOverlay.reachable === false) {
+    const err = typeof liveOverlay.lastError === 'string' ? liveOverlay.lastError : ''
+    const authMatch = err.match(/HTTP\s+(401|403)\b/)
+    if (authMatch) {
+      return {
+        text: `LiveOverlay: Auth Error (${authMatch[1]})`,
+        tone: 'yellow',
+        title: err || 'Check LIVEOVERLAY_SECRET in .env',
+      }
+    }
+    return {
+      text: 'LiveOverlay: Unreachable',
+      tone: 'red',
+      title: err || 'LiveOverlay is not reachable',
+    }
+  }
+  return { text: 'LiveOverlay: Standby', tone: '', title: '' }
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.DirectorFormat = {
     FLAG_DISPLAY,
@@ -136,5 +165,6 @@ if (typeof globalThis !== 'undefined') {
     formatRelativeAge,
     formatReplayProgress,
     summarizeTopicHealth,
+    formatLiveOverlayPill,
   }
 }

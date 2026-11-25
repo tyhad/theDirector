@@ -7,6 +7,7 @@ import {
   formatFlagBadge,
   formatLapLabel,
   formatLightBadge,
+  formatLiveOverlayPill,
   formatRelativeAge,
   formatReplayProgress,
   formatWeatherLine,
@@ -54,6 +55,33 @@ describe('public/f1-live-format.js', () => {
 
     expect(summary.map((s) => s.topic)).toEqual(['TrackStatus', 'TimingData', 'CarData.z'])
     expect(summary.map((s) => s.tone)).toEqual(['green', 'yellow', 'excluded'])
+  })
+
+  test('distinguishes LiveOverlay auth errors (401/403) from unreachable and ok states', () => {
+    expect(formatLiveOverlayPill(null).text).toBe('LiveOverlay: Standby')
+    expect(formatLiveOverlayPill({ enabled: false }).text).toBe('LiveOverlay: Disabled')
+    expect(formatLiveOverlayPill({ enabled: true, reachable: true, pushCount: 7 })).toEqual({
+      text: 'LiveOverlay: OK (7)',
+      tone: 'green',
+      title: '',
+    })
+    const authErr = formatLiveOverlayPill({
+      enabled: true,
+      reachable: false,
+      lastError: 'LiveOverlay HTTP 401 on POST /api/control-state/event-states/FLAG/set',
+    })
+    expect(authErr.text).toBe('LiveOverlay: Auth Error (401)')
+    expect(authErr.tone).toBe('yellow')
+    expect(authErr.title).toContain('HTTP 401')
+
+    const netErr = formatLiveOverlayPill({
+      enabled: true,
+      reachable: false,
+      lastError: 'ECONNREFUSED',
+    })
+    expect(netErr.text).toBe('LiveOverlay: Unreachable')
+    expect(netErr.tone).toBe('red')
+    expect(netErr.title).toBe('ECONNREFUSED')
   })
 })
 
