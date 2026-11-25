@@ -5,6 +5,7 @@
  * and starts listening only when executed as the entrypoint (`import.meta.main`).
  */
 
+import { staticPlugin } from '@elysiajs/static'
 import { Elysia, t } from 'elysia'
 import { resolve } from 'node:path'
 import type {
@@ -46,14 +47,17 @@ export interface CreateDirectorAppOptions {
   writeToken?: string
   isProduction?: boolean
   allowDevInject?: boolean
+  publicDir?: string
 }
 
 export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOptions = {}) {
   const writeToken = (options.writeToken ?? '').trim()
   const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production'
   const allowDevInject = options.allowDevInject ?? process.env.DIRECTOR_DEV_INJECT === '1'
+  const publicDir = options.publicDir ?? resolve(process.cwd(), 'public')
 
   return new Elysia()
+    .get('/', () => Bun.file(resolve(publicDir, 'control.html')))
     .onBeforeHandle(({ request, headers, set }) => {
       if (!writeToken || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
         return
@@ -231,6 +235,15 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
           bypassDelay: t.Optional(t.Boolean()),
         }),
       },
+    )
+    .use(
+      staticPlugin({
+        assets: publicDir,
+        prefix: '',
+        etag: true,
+        directive: 'no-cache',
+        maxAge: 0,
+      }),
     )
 }
 

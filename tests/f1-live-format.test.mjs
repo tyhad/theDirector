@@ -1,0 +1,90 @@
+import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import {
+  formatDelayLabel,
+  formatFlagBadge,
+  formatLapLabel,
+  formatLightBadge,
+  formatRelativeAge,
+  formatReplayProgress,
+  formatWeatherLine,
+  summarizeTopicHealth,
+} from '../public/f1-live-format.js'
+import { DirectorHub } from '../server/director-hub.ts'
+import { createDirectorApp } from '../server/index.ts'
+
+describe('public/f1-live-format.js', () => {
+  test('formats flags, lights, delay, lap, weather, age, and replay progress', () => {
+    expect(formatFlagBadge('SC')).toEqual({
+      label: 'Safety Car',
+      short: 'SC',
+      tone: 'orange',
+      symbol: '◆',
+    })
+    expect(formatFlagBadge('doubleYELLOW').label).toBe('Double Yellow')
+    expect(formatFlagBadge('UNKNOWN').label).toBe('Track Clear')
+
+    expect(formatLightBadge('FORMATION LAP').label).toBe('Formation Lap')
+    expect(formatLightBadge('OFF').label).toBe('Lights Off')
+
+    expect(formatDelayLabel(25)).toBe('25.0s')
+    expect(formatDelayLabel(-3)).toBe('0.0s')
+
+    expect(formatLapLabel(34, 57, null)).toBe('Lap 34 / 57')
+    expect(formatLapLabel(null, null, '08:12')).toBe('Clock 08:12')
+    expect(formatLapLabel(null, null, null)).toBe('Standby')
+
+    expect(formatWeatherLine('31.2', '23.0', true)).toBe('Rain on track · Track 31.2°C · Air 23.0°C')
+    expect(formatWeatherLine(null, null, false)).toBe('Dry track')
+
+    expect(formatRelativeAge(100_000, 112_400)).toBe('12s ago')
+    expect(formatRelativeAge(100_000, 225_000)).toBe('2m 05s ago')
+
+    expect(formatReplayProgress(125_000, 5400_000)).toBe('02:05 / 1:30:00')
+  })
+
+  test('summarizes and sorts topicHealth by category (core -> optional -> excluded)', () => {
+    const summary = summarizeTopicHealth({
+      'CarData.z': { topic: 'CarData.z', category: 'excluded', status: 'missing', summary: '' },
+      TimingData: { topic: 'TimingData', category: 'optional', status: 'withheld', summary: 'Withheld' },
+      TrackStatus: { topic: 'TrackStatus', category: 'core', status: 'present', summary: 'Status=1' },
+    })
+
+    expect(summary.map((s) => s.topic)).toEqual(['TrackStatus', 'TimingData', 'CarData.z'])
+    expect(summary.map((s) => s.tone)).toEqual(['green', 'yellow', 'excluded'])
+  })
+})
+
+describe('Phase D3 UI security, offline & static serving invariants', () => {
+  test('public/ files enforce strict anti-XSS (zero innerHTML/document.write) and zero CDN links', () => {
+    const publicDir = resolve(process.cwd(), 'public')
+    for (const file of ['control.html', 'control.js', 'f1-live-format.js']) {
+      const content = readFileSync(join(publicDir, file), 'utf-8')
+      expect(content).not.toMatch(/\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML|document\.write/)
+    }
+
+    const html = readFileSync(join(publicDir, 'control.html'), 'utf-8')
+    expect(html).not.toMatch(/<(script|link)[^>]+https?:\/\//i)
+  })
+
+  test('serves Control Panel HTML and static assets at /, /styles.css, /control.js, /f1-live-format.js', async () => {
+    const hub = new DirectorHub({
+      configPath: join(tmpdir(), `thedirector-ui-${crypto.randomUUID()}.json`),
+      autoStartSse: false,
+    })
+    const app = createDirectorApp(hub)
+
+    try {
+      for (const path of ['/', '/styles.css', '/control.js', '/f1-live-format.js']) {
+        const res = await app.handle(new Request(`http://127.0.0.1:3200${path}`))
+        expect(res.status).toBe(200)
+        const text = await res.text()
+        expect(text.length).toBeGreaterThan(100)
+      }
+    } finally {
+      hub.stop()
+    }
+  })
+})

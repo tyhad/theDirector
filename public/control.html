@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>theDirector — F1 Auto-Director Control</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <h1 class="brand">theDirector</h1>
+        <span id="session-meta" class="session-meta tabular">Standby · Waiting for F1 Dash</span>
+      </div>
+      <div class="status-pills">
+        <span id="pill-mode" class="pill accent">AUTO</span>
+        <span id="pill-f1dash" class="pill">F1 Dash: Offline</span>
+        <span id="pill-liveoverlay" class="pill">LiveOverlay: Standby</span>
+      </div>
+    </header>
+
+    <section class="grid-main">
+      <!-- Left column: live state, master override, spoiler shield, manual backup -->
+      <div class="col-stack">
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Live Output (F1_Portrait_2)</h2>
+            <span id="weather-line" class="muted">Dry track</span>
+          </div>
+
+          <div id="live-banner" class="live-banner">
+            <div>
+              <div class="muted">FLAG Event State</div>
+              <div id="flag-label" class="flag-big">● Track Clear</div>
+            </div>
+            <div class="status-pills">
+              <span id="light-pill" class="pill">Lights Off</span>
+              <span id="lap-pill" class="pill tabular">Standby</span>
+              <span id="fastest-pill" class="pill purple" hidden>Fastest: —</span>
+            </div>
+          </div>
+
+          <div id="alert-box" class="alert-box">
+            <div class="panel-head">
+              <span id="alert-title" class="alert-title">MID MARQUEE · Idle</span>
+              <span id="alert-queue-count" class="muted tabular">Queue: 0</span>
+            </div>
+            <div id="alert-body" class="alert-body">No active FIA / Fastest Lap alert.</div>
+          </div>
+
+          <div class="master-grid">
+            <button id="btn-mode-auto" type="button" class="btn primary">AUTO</button>
+            <button id="btn-mode-pause" type="button" class="btn">PAUSE</button>
+            <button id="btn-force-clear" type="button" class="btn danger">FORCE CLEAR</button>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Spoiler Shield Delay</h2>
+            <button id="btn-sync-latest" type="button" class="btn sm primary">Sync ke Event Terakhir</button>
+          </div>
+
+          <div class="delay-hero">
+            <span id="delay-value" class="delay-num tabular">25.0s</span>
+            <span id="buffer-meta" class="muted tabular">Buffer: 0 frames</span>
+          </div>
+
+          <input
+            id="delay-slider"
+            type="range"
+            min="0"
+            max="120"
+            step="0.5"
+            value="25"
+            aria-label="Spoiler Shield delay in seconds"
+          />
+
+          <div class="btn-row">
+            <button type="button" class="btn sm" data-nudge="-5">-5s</button>
+            <button type="button" class="btn sm" data-nudge="-1">-1s</button>
+            <button type="button" class="btn sm" data-nudge="1">+1s</button>
+            <button type="button" class="btn sm" data-nudge="5">+5s</button>
+            <button type="button" class="btn sm" data-delay="0">0s</button>
+            <button type="button" class="btn sm" data-delay="15">15s</button>
+            <button type="button" class="btn sm" data-delay="25">25s</button>
+            <button type="button" class="btn sm" data-delay="35">35s</button>
+            <button type="button" class="btn sm" data-delay="45">45s</button>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Manual Backup (FLAG &amp; LIGHT)</h2>
+            <span class="muted">Switches to MANUAL mode</span>
+          </div>
+          <div class="manual-grid">
+            <button type="button" class="btn sm" data-flag="NONE">CLEAR</button>
+            <button type="button" class="btn sm" data-flag="GREEN">GREEN</button>
+            <button type="button" class="btn sm" data-flag="YELLOW">YELLOW</button>
+            <button type="button" class="btn sm" data-flag="doubleYELLOW">2× YELLOW</button>
+            <button type="button" class="btn sm" data-flag="VSC">VSC</button>
+            <button type="button" class="btn sm" data-flag="SC">SAFETY CAR</button>
+            <button type="button" class="btn sm danger" data-flag="RED">RED FLAG</button>
+            <button type="button" class="btn sm" data-flag="Chequered Flag">CHEQUERED</button>
+            <button type="button" class="btn sm" data-light="FORMATION LAP">FORMATION</button>
+            <button type="button" class="btn sm" data-light="OFF">LIGHTS OFF</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Right column: recent events, replay player, topic health, settings -->
+      <div class="col-stack">
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Recent Events</h2>
+            <span class="muted">Tap Sync when seen on TV</span>
+          </div>
+          <div id="event-list" class="event-list">
+            <div class="muted">No events recorded yet.</div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Offline 2026 Replay</h2>
+            <span id="replay-progress" class="muted tabular">Idle</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="replay-fixture">Fixture (.jsonl)</label>
+              <select id="replay-fixture"></select>
+            </div>
+            <div class="field">
+              <label for="replay-speed">Playback speed</label>
+              <select id="replay-speed">
+                <option value="1">1×</option>
+                <option value="5" selected>5×</option>
+                <option value="10">10×</option>
+                <option value="25">25×</option>
+                <option value="60">60×</option>
+              </select>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-replay-start" type="button" class="btn sm primary">Start Replay</button>
+            <button id="btn-replay-pause" type="button" class="btn sm">Pause</button>
+            <button id="btn-replay-resume" type="button" class="btn sm">Resume</button>
+            <button id="btn-replay-stop" type="button" class="btn sm danger">Stop</button>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Topic Health (No-F1TV)</h2>
+            <span class="muted">Public vs Optional vs Excluded</span>
+          </div>
+          <div id="topic-grid" class="topic-grid">
+            <span class="muted">Waiting for first state snapshot...</span>
+          </div>
+        </article>
+
+        <article class="panel">
+          <details>
+            <summary>Settings: Filters, LiveOverlay Mapping &amp; LAN Token ▾</summary>
+            <div class="col-stack" style="margin-top: 12px;">
+              <div class="toggle-grid">
+                <label class="toggle-item"><input id="flt-fastestLap" type="checkbox" /> Fastest Lap</label>
+                <label class="toggle-item"><input id="flt-rain" type="checkbox" /> Rain Alert</label>
+                <label class="toggle-item"><input id="flt-drs" type="checkbox" /> DRS Status</label>
+                <label class="toggle-item"><input id="flt-penalties" type="checkbox" /> Penalties</label>
+                <label class="toggle-item"><input id="flt-investigations" type="checkbox" /> Investigations</label>
+                <label class="toggle-item"><input id="flt-trackLimits" type="checkbox" /> Track Limits</label>
+                <label class="toggle-item"><input id="flt-pitStops" type="checkbox" /> Pit Stops</label>
+                <label class="toggle-item"><input id="flt-blueFlag" type="checkbox" /> Blue Flag Light</label>
+              </div>
+
+              <div class="toggle-grid">
+                <label class="toggle-item"><input id="cfg-lo-enabled" type="checkbox" /> Enable LiveOverlay Push</label>
+                <label class="toggle-item"><input id="cfg-lo-restore" type="checkbox" /> Restore Marquee on Idle</label>
+              </div>
+
+              <div class="form-grid two">
+                <div class="field">
+                  <label for="cfg-f1dash-url">F1 Dash URL</label>
+                  <input id="cfg-f1dash-url" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-lo-url">LiveOverlay URL</label>
+                  <input id="cfg-lo-url" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-flag-group">FLAG Event State Group</label>
+                  <input id="cfg-flag-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-light-group">LIGHT Event State Group</label>
+                  <input id="cfg-light-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-marquee-group">MARQUEE Text Group</label>
+                  <input id="cfg-marquee-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-green-ms">GREEN Auto-Clear (ms)</label>
+                  <input id="cfg-green-ms" type="number" min="0" max="30000" step="500" />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="cfg-write-token">LAN Write Token (stored in sessionStorage only)</label>
+                <input id="cfg-write-token" type="password" placeholder="Leave blank on localhost" autocomplete="off" />
+              </div>
+
+              <div class="btn-row">
+                <button id="btn-save-config" type="button" class="btn primary">Save Settings</button>
+              </div>
+            </div>
+          </details>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/control.js"></script>
+</body>
+</html>

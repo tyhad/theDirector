@@ -3,6 +3,14 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.0] - 2026-11-25 (Phase D3 — MVP Release)
+
+### Added
+- Added offline-ready, mobile-friendly Director Control Panel at `/` (`public/control.html`, `public/control.js`, `public/styles.css`, `public/f1-live-format.js`) using dark-slate timing-tower design tokens and strict `textContent` anti-XSS rendering.
+- Added static asset serving via `@elysiajs/static` in `server/index.ts`.
+- Added `tests/f1-live-format.test.mjs` covering formatter helpers, static anti-XSS/zero-CDN invariants, and UI route serving.
+- Added `docs/PHASE_D3.md` and finalized `README.md` with Live Watchalong SOP and offline replay instructions.
+
 ## [0.1.0-d2] - 2026-11-25
 
 ### Added
