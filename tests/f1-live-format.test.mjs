@@ -69,21 +69,28 @@ describe('Phase D3 UI security, offline & static serving invariants', () => {
     expect(html).not.toMatch(/<(script|link)[^>]+https?:\/\//i)
   })
 
-  test('serves Control Panel HTML and static assets at /, /styles.css, /control.js, /f1-live-format.js', async () => {
+  test('serves Control Panel HTML and static assets over real HTTP at /, /control, /control.html, /styles.css, /control.js, /f1-live-format.js', async () => {
     const hub = new DirectorHub({
       configPath: join(tmpdir(), `thedirector-ui-${crypto.randomUUID()}.json`),
       autoStartSse: false,
     })
     const app = createDirectorApp(hub)
+    app.listen({ hostname: '127.0.0.1', port: 0 })
 
     try {
-      for (const path of ['/', '/styles.css', '/control.js', '/f1-live-format.js']) {
-        const res = await app.handle(new Request(`http://127.0.0.1:3200${path}`))
+      // Wait a tick for @elysiajs/static async plugin mount on listen
+      await Bun.sleep(50)
+      const port = app.server?.port
+      expect(typeof port).toBe('number')
+
+      for (const path of ['/', '/control', '/control.html', '/styles.css', '/control.js', '/f1-live-format.js']) {
+        const res = await fetch(`http://127.0.0.1:${port}${path}`)
         expect(res.status).toBe(200)
         const text = await res.text()
         expect(text.length).toBeGreaterThan(100)
       }
     } finally {
+      await app.stop(true)
       hub.stop()
     }
   })

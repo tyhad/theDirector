@@ -5,7 +5,6 @@
  * and starts listening only when executed as the entrypoint (`import.meta.main`).
  */
 
-import { staticPlugin } from '@elysiajs/static'
 import { Elysia, t } from 'elysia'
 import { resolve } from 'node:path'
 import type {
@@ -56,8 +55,19 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
   const allowDevInject = options.allowDevInject ?? process.env.DIRECTOR_DEV_INJECT === '1'
   const publicDir = options.publicDir ?? resolve(process.cwd(), 'public')
 
+  const servePublicFile = (filename: string, contentType: string) => ({ set }: { set: { headers: Record<string, string | number> } }) => {
+    set.headers['Cache-Control'] = 'no-cache'
+    set.headers['Content-Type'] = contentType
+    return Bun.file(resolve(publicDir, filename))
+  }
+
   return new Elysia()
-    .get('/', () => Bun.file(resolve(publicDir, 'control.html')))
+    .get('/', servePublicFile('control.html', 'text/html; charset=utf-8'))
+    .get('/control', servePublicFile('control.html', 'text/html; charset=utf-8'))
+    .get('/control.html', servePublicFile('control.html', 'text/html; charset=utf-8'))
+    .get('/styles.css', servePublicFile('styles.css', 'text/css; charset=utf-8'))
+    .get('/control.js', servePublicFile('control.js', 'text/javascript; charset=utf-8'))
+    .get('/f1-live-format.js', servePublicFile('f1-live-format.js', 'text/javascript; charset=utf-8'))
     .onBeforeHandle(({ request, headers, set }) => {
       if (!writeToken || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
         return
@@ -235,15 +245,6 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
           bypassDelay: t.Optional(t.Boolean()),
         }),
       },
-    )
-    .use(
-      staticPlugin({
-        assets: publicDir,
-        prefix: '',
-        etag: true,
-        directive: 'no-cache',
-        maxAge: 0,
-      }),
     )
 }
 
