@@ -221,4 +221,45 @@ describe('server/liveoverlay-bridge (edge-triggered F1_Portrait_2 driver)', () =
     expect(bridge.getStatus().reachable).toBe(false)
     expect(bridge.getStatus().lastError).toContain('ECONNREFUSED')
   })
+
+  test('pushTexts is strictly edge-triggered across multiple LiveOverlay text groups', async () => {
+    const calls = []
+    const bridge = new LiveOverlayBridge({
+      baseUrl: 'http://127.0.0.1:3000',
+      fetchFn: async (url, init = {}) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init.body)) })
+        return new Response(JSON.stringify({ success: true }), { status: 200 })
+      },
+    })
+
+    await bridge.pushTexts(
+      [
+        { group: 'LIVE WDC', value: ' 1  ANT  345 (+25)  —' },
+        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
+      ],
+      DEFAULT_DIRECTOR_CONFIG,
+    )
+    expect(calls.length).toBe(2)
+
+    // Same values -> 0 extra pushes
+    await bridge.pushTexts(
+      [
+        { group: 'LIVE WDC', value: ' 1  ANT  345 (+25)  —' },
+        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
+      ],
+      DEFAULT_DIRECTOR_CONFIG,
+    )
+    expect(calls.length).toBe(2)
+
+    // Only WDC changed -> 1 push
+    await bridge.pushTexts(
+      [
+        { group: 'LIVE WDC', value: ' 1  NOR  346 (+25) ▲1' },
+        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
+      ],
+      DEFAULT_DIRECTOR_CONFIG,
+    )
+    expect(calls.length).toBe(3)
+    expect(calls[2].url).toBe('http://127.0.0.1:3000/api/control-state/texts/LIVE%20WDC/set')
+  })
 })

@@ -22,5 +22,16 @@
     "marqueeTextGroup": "MID MARQUEE",
     "greenClearMs": 4000,
     "restoreMarqueeOnIdle": true
+  },
+  "asItStands": {
+    "enabled": true,
+    "toTheFlagUrl": "http://127.0.0.1:3100",
+    "tier": "full",
+    "maxRows": 10,
+    "minIntervalMs": 5000,
+    "wdcTextGroup": "LIVE WDC",
+    "wccTextGroup": "LIVE WCC",
+    "titleTextGroup": "LIVE TITLE",
+    "pushTitleText": false
   }
 }

@@ -13,6 +13,7 @@ import { EventDetector } from '../engine/event-detector.ts'
 import type { EventDetectionResult } from '../engine/event-detector.ts'
 import { applyReplayFrame } from '../engine/merger.ts'
 import type {
+  AsItStandsSnapshot,
   DirectorAlert,
   DirectorMode,
   F1DirectorConfig,
@@ -22,6 +23,8 @@ import type {
   ReplayFrameLine,
   TrackFlagState,
 } from '../engine/types.ts'
+import { AsItStandsBridge } from './as-it-stands-bridge.ts'
+import type { AsItStandsBridgeStatus } from './as-it-stands-bridge.ts'
 import { ConfigStore } from './config-store.ts'
 import { LiveOverlayBridge } from './liveoverlay-bridge.ts'
 import type { LiveOverlayBridgeStatus } from './liveoverlay-bridge.ts'
@@ -48,6 +51,7 @@ export interface DirectorHealthSnapshot {
   bufferSize: number
   f1Dash: SseClientStatus
   liveOverlay: LiveOverlayBridgeStatus
+  toTheFlag: AsItStandsBridgeStatus
   replay: ReplayStatus
 }
 
@@ -70,12 +74,16 @@ export interface DirectorHubOptions {
   f1DashUrl?: string
   liveOverlayUrl?: string
   liveOverlaySecret?: string
+  toTheFlagUrl?: string
+  toTheFlagToken?: string
   autoStartSse?: boolean
   tickIntervalMs?: number
   now?: () => number
   sseFetchFn?: FetchLike
   bridgeFetchFn?: FetchLike
   bridgeTimeoutMs?: number
+  ttfFetchFn?: FetchLike
+  ttfTimeoutMs?: number
 }
 
 const MAX_RECENT_EVENTS = 30
@@ -109,8 +117,10 @@ export class DirectorHub {
   private readonly sseClient: F1SseClient
   private readonly replayLoader: ReplayLoader
   private readonly bridge: LiveOverlayBridge
+  private readonly asItStandsBridge: AsItStandsBridge
 
   private rawState: Record<string, unknown> = {}
+  private lastDelayedState: Record<string, unknown> = {}
   private lastDetection: EventDetectionResult
   private mode: DirectorMode = 'auto'
   private forcedFlag: LiveOverlayFlagValue = 'NONE'
@@ -131,6 +141,7 @@ export class DirectorHub {
       envDefaults: {
         ...(options.f1DashUrl ? { f1DashUrl: options.f1DashUrl } : {}),
         ...(options.liveOverlayUrl ? { liveOverlayUrl: options.liveOverlayUrl } : {}),
+        ...(options.toTheFlagUrl ? { toTheFlagUrl: options.toTheFlagUrl } : {}),
       },
     })
 
@@ -152,6 +163,29 @@ export class DirectorHub {
       timeoutMs: options.bridgeTimeoutMs ?? 250,
       fetchFn: options.bridgeFetchFn,
       now: this.now,
+    })
+
+    this.asItStandsBridge = new AsItStandsBridge({
+      baseUrl: initialConfig.asItStands.toTheFlagUrl,
+      writeToken: options.toTheFlagToken,
+      timeoutMs: options.ttfTimeoutMs ?? 400,
+      fetchFn: options.ttfFetchFn,
+      now: this.now,
+      onSnapshot: async (snap, cfg) => {
+        const entries: Array<{ group: string; value: string }> = []
+        if (snap.wdcText) {
+          entries.push({ group: cfg.asItStands.wdcTextGroup, value: snap.wdcText })
+        }
+        if (snap.wccText) {
+          entries.push({ group: cfg.asItStands.wccTextGroup, value: snap.wccText })
+        }
+        if (cfg.asItStands.pushTitleText && snap.titleText) {
+          entries.push({ group: cfg.asItStands.titleTextGroup, value: snap.titleText })
+        }
+        if (entries.length > 0) {
+          await this.bridge.pushTexts(entries, cfg)
+        }
+      },
     })
 
     this.sseClient = new F1SseClient({
@@ -208,6 +242,7 @@ export class DirectorHub {
     this.delayBuffer.setDelaySec(cfg.delaySec)
     this.sseClient.setUrl(cfg.f1DashUrl)
     this.bridge.updateConnection({ baseUrl: cfg.liveOverlayUrl })
+    this.asItStandsBridge.updateConnection({ baseUrl: cfg.asItStands.toTheFlagUrl })
   }
 
   getConfig(): F1DirectorConfig {
@@ -306,6 +341,7 @@ export class DirectorHub {
       const dueEntries = this.delayBuffer.drainDue(nowMs)
       if (dueEntries.length > 0) {
         for (const entry of dueEntries) {
+          this.lastDelayedState = entry.state
           this.lastDetection = this.detector.process(entry.state, nowMs, cfg)
           for (const alert of this.lastDetection.alerts) {
             this.alertQueue.enqueue(alert, nowMs, queueOpts)
@@ -315,6 +351,10 @@ export class DirectorHub {
       } else {
         this.lastDetection = this.detector.tick(nowMs, cfg)
         this.alertQueue.tick(nowMs, queueOpts)
+      }
+
+      if (cfg.asItStands.enabled && Object.keys(this.lastDelayedState).length > 0) {
+        void this.asItStandsBridge.processState(this.lastDelayedState, nowMs, cfg)
       }
 
       const snapshot = this.getSnapshot(nowMs)
@@ -414,10 +454,13 @@ export class DirectorHub {
       this.alertQueue.clear()
       this.recentEvents = []
       this.rawState = {}
+      this.lastDelayedState = {}
+      this.asItStandsBridge.resetTracking()
     }
 
     this.ingestFrame({ offsetMs: 0, event, data: payload.data }, effectiveReceivedMs)
     const snapshot = this.tick(nowMs)
+    await this.asItStandsBridge.flush()
     await this.bridge.flush()
     return snapshot
   }
@@ -438,11 +481,13 @@ export class DirectorHub {
       }
       // Isolate replay state from any previous live state
       this.rawState = {}
+      this.lastDelayedState = {}
       this.delayBuffer.clear()
       this.detector.reset()
       this.alertQueue.clear()
       this.recentEvents = []
       this.bridge.resetTracking()
+      this.asItStandsBridge.resetTracking()
       const status = await this.replayLoader.start({
         fixture: params.fixture,
         speed: params.speed,
@@ -499,6 +544,7 @@ export class DirectorHub {
       fastestLap: this.lastDetection.fastestLap ? { ...this.lastDetection.fastestLap } : null,
       alert: this.alertQueue.snapshot(),
       topicHealth: { ...this.lastDetection.topicHealth },
+      asItStands: this.asItStandsBridge.getSnapshot(),
       updatedAtMs: nowMs,
     }
   }
@@ -513,11 +559,29 @@ export class DirectorHub {
       bufferSize: this.delayBuffer.size(),
       f1Dash: this.sseClient.getStatus(),
       liveOverlay: this.bridge.getStatus(),
+      toTheFlag: this.asItStandsBridge.getStatus(),
       replay: this.replayLoader.getStatus(),
     }
   }
 
+  async refreshAsItStands(nowMs = this.now()): Promise<AsItStandsSnapshot | null> {
+    const cfg = this.configStore.get()
+    const snap = await this.asItStandsBridge.processState(this.lastDelayedState, nowMs, cfg, {
+      force: true,
+    })
+    await this.bridge.flush()
+    return snap
+  }
+
+  async clearAsItStands(): Promise<boolean> {
+    return this.asItStandsBridge.clearRemote()
+  }
+
   flushBridge(): Promise<void> {
     return this.bridge.flush()
+  }
+
+  flushAsItStands(): Promise<void> {
+    return this.asItStandsBridge.flush()
   }
 }

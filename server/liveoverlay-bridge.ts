@@ -55,6 +55,7 @@ export class LiveOverlayBridge {
   private lastPushedFlag: LiveOverlayFlagValue | null = null
   private lastPushedLight: LiveOverlayLightValue | null = null
   private lastPushedAlertSeq = 0
+  private lastPushedTexts = new Map<string, string>()
   private marqueeOverridden = false
   private savedMarqueeText = ''
 
@@ -81,6 +82,7 @@ export class LiveOverlayBridge {
     this.lastPushedFlag = null
     this.lastPushedLight = null
     this.lastPushedAlertSeq = 0
+    this.lastPushedTexts.clear()
     this.marqueeOverridden = false
     this.savedMarqueeText = ''
   }
@@ -256,6 +258,37 @@ export class LiveOverlayBridge {
       await this.postEventState(mapping.lightEventGroup, 'OFF')
       if (shouldRestore) {
         await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
+      }
+    })
+  }
+
+  pushTexts(
+    entries: Array<{ group: string; value: string }>,
+    config: F1DirectorConfig,
+  ): Promise<void> {
+    const mapping = config.liveOverlay
+    this.enabled = mapping.enabled
+    if (!mapping.enabled || entries.length === 0) {
+      return this.dispatchQueue
+    }
+
+    const tasks: Array<() => Promise<void>> = []
+    for (const entry of entries) {
+      const group = entry.group.trim()
+      if (!group) continue
+      const prev = this.lastPushedTexts.get(group)
+      if (prev === entry.value) continue
+      this.lastPushedTexts.set(group, entry.value)
+      tasks.push(() => this.postControlText(group, entry.value))
+    }
+
+    if (tasks.length === 0) {
+      return this.dispatchQueue
+    }
+
+    return this.enqueue(async () => {
+      for (const task of tasks) {
+        await task()
       }
     })
   }

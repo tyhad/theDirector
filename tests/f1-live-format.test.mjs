@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
+  formatAsItStandsStatus,
   formatDelayLabel,
   formatFlagBadge,
   formatLapLabel,
@@ -10,6 +11,7 @@ import {
   formatLiveOverlayPill,
   formatRelativeAge,
   formatReplayProgress,
+  formatToTheFlagPill,
   formatWeatherLine,
   summarizeTopicHealth,
 } from '../public/f1-live-format.js'
@@ -82,6 +84,36 @@ describe('public/f1-live-format.js', () => {
     expect(netErr.text).toBe('LiveOverlay: Unreachable')
     expect(netErr.tone).toBe('red')
     expect(netErr.title).toBe('ECONNREFUSED')
+  })
+
+  test('formats to-the-flag status pill and As It Stands subtitle', () => {
+    expect(formatToTheFlagPill(null).text).toBe('to-the-flag: Standby')
+    expect(formatToTheFlagPill({ enabled: false }).text).toBe('to-the-flag: Disabled')
+    expect(formatToTheFlagPill({ enabled: true, withheld: true }).tone).toBe('yellow')
+    expect(formatToTheFlagPill({ enabled: true, reachable: true, computeCount: 4 })).toEqual({
+      text: 'to-the-flag: OK (4)',
+      tone: 'green',
+      title: '',
+    })
+    expect(
+      formatToTheFlagPill({
+        enabled: true,
+        reachable: false,
+        lastError: 'to-the-flag HTTP 401 on POST /api/live/state',
+      }).text,
+    ).toBe('to-the-flag: Auth Error (401)')
+
+    expect(
+      formatAsItStandsStatus({
+        liveApplied: true,
+        kind: 'race',
+        round: 17,
+        lap: 35,
+        totalLaps: 57,
+        tier: 'full',
+      }),
+    ).toBe('Live Race · R17 · Lap 35/57')
+    expect(formatAsItStandsStatus({ withheld: true })).toContain('Timing Withheld')
   })
 })
 

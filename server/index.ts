@@ -220,6 +220,16 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
         }),
       },
     )
+    .post('/api/as-it-stands/refresh', async () => {
+      const asItStands = await hub.refreshAsItStands()
+      const health = hub.getHealth()
+      return { success: true, asItStands, toTheFlag: health.toTheFlag }
+    })
+    .post('/api/as-it-stands/clear', async () => {
+      const cleared = await hub.clearAsItStands()
+      const health = hub.getHealth()
+      return { success: true, cleared, toTheFlag: health.toTheFlag }
+    })
     .post(
       '/api/dev/inject',
       async ({ body, set }) => {
@@ -261,6 +271,8 @@ async function startServer(): Promise<void> {
     f1DashUrl: process.env.F1_DASH_URL || undefined,
     liveOverlayUrl: process.env.LIVEOVERLAY_URL || undefined,
     liveOverlaySecret: process.env.LIVEOVERLAY_SECRET || undefined,
+    toTheFlagUrl: process.env.TO_THE_FLAG_URL || undefined,
+    toTheFlagToken: process.env.TTF_WRITE_TOKEN || undefined,
   })
 
   await hub.init()

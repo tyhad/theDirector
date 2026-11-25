@@ -5,6 +5,7 @@
  */
 
 import {
+  formatAsItStandsStatus,
   formatDelayLabel,
   formatFlagBadge,
   formatLapLabel,
@@ -12,6 +13,7 @@ import {
   formatLiveOverlayPill,
   formatRelativeAge,
   formatReplayProgress,
+  formatToTheFlagPill,
   formatWeatherLine,
   summarizeTopicHealth,
 } from './f1-live-format.js'
@@ -117,6 +119,14 @@ function renderLiveSnapshot(live, health) {
   loPill.className = loInfo.tone ? `pill ${loInfo.tone}` : 'pill'
   loPill.title = loInfo.title
 
+  const ttfPill = el('pill-totheflag')
+  if (ttfPill) {
+    const ttfInfo = formatToTheFlagPill(health?.toTheFlag)
+    ttfPill.textContent = ttfInfo.text
+    ttfPill.className = ttfInfo.tone ? `pill ${ttfInfo.tone}` : 'pill'
+    ttfPill.title = ttfInfo.title
+  }
+
   const banner = el('live-banner')
   banner.className = `live-banner tone-${flagInfo.tone}`
   el('flag-label').textContent = `${flagInfo.symbol} ${flagInfo.label}`
@@ -167,6 +177,26 @@ function renderLiveSnapshot(live, health) {
 
   renderRecentEvents(Array.isArray(live.recentEvents) ? live.recentEvents : [], live.updatedAtMs)
   renderTopicHealth(live.topicHealth)
+  renderAsItStands(live.asItStands)
+}
+
+function renderAsItStands(snap) {
+  const statusEl = el('ais-status')
+  const titleBar = el('ais-title-bar')
+  const wdcPre = el('ais-wdc-pre')
+  const wccPre = el('ais-wcc-pre')
+  if (!statusEl || !titleBar || !wdcPre || !wccPre) return
+
+  statusEl.textContent = formatAsItStandsStatus(snap)
+  if (snap && snap.titleText) {
+    titleBar.hidden = false
+    titleBar.textContent = snap.titleText
+  } else {
+    titleBar.hidden = true
+  }
+
+  wdcPre.textContent = snap && snap.wdcText ? snap.wdcText : 'No standings computed yet.'
+  wccPre.textContent = snap && snap.wccText ? snap.wccText : 'No standings computed yet.'
 }
 
 function renderRecentEvents(events, nowMs) {
@@ -243,12 +273,20 @@ function hydrateConfigForm(cfg) {
 
   el('cfg-lo-enabled').checked = Boolean(cfg.liveOverlay?.enabled)
   el('cfg-lo-restore').checked = Boolean(cfg.liveOverlay?.restoreMarqueeOnIdle)
+  el('cfg-ais-enabled').checked = cfg.asItStands?.enabled !== false
+  el('cfg-ais-push-title').checked = Boolean(cfg.asItStands?.pushTitleText)
   el('cfg-f1dash-url').value = cfg.f1DashUrl || ''
   el('cfg-lo-url').value = cfg.liveOverlayUrl || ''
+  el('cfg-ttf-url').value = cfg.asItStands?.toTheFlagUrl || 'http://127.0.0.1:3100'
+  el('cfg-ais-max-rows').value = String(cfg.asItStands?.maxRows ?? 10)
   el('cfg-flag-group').value = cfg.liveOverlay?.flagEventGroup || 'FLAG'
   el('cfg-light-group').value = cfg.liveOverlay?.lightEventGroup || 'LIGHT'
   el('cfg-marquee-group').value = cfg.liveOverlay?.marqueeTextGroup || 'MID MARQUEE'
   el('cfg-green-ms').value = String(cfg.liveOverlay?.greenClearMs ?? 4000)
+  el('cfg-ais-wdc-group').value = cfg.asItStands?.wdcTextGroup || 'LIVE WDC'
+  el('cfg-ais-wcc-group').value = cfg.asItStands?.wccTextGroup || 'LIVE WCC'
+  el('cfg-ais-title-group').value = cfg.asItStands?.titleTextGroup || 'LIVE TITLE'
+  el('ais-tier').value = cfg.asItStands?.tier || 'full'
   el('cfg-write-token').value = getWriteToken()
   configHydrated = true
 }
@@ -408,6 +446,31 @@ function bindEvents() {
     }
   })
 
+  el('ais-tier').addEventListener('change', async () => {
+    const tier = el('ais-tier').value
+    const res = await postApi('/api/config', { asItStands: { tier } })
+    hydrateConfigForm(res.config)
+    await postApi('/api/as-it-stands/refresh', {})
+    showToast(`Race tier set to ${tier}`)
+    await pollOnce()
+  })
+
+  el('btn-ais-refresh').addEventListener('click', async () => {
+    const res = await postApi('/api/as-it-stands/refresh', {})
+    if (res.asItStands) {
+      showToast('Live standings refreshed & pushed')
+    } else {
+      showToast('to-the-flag unreachable or disabled', true)
+    }
+    await pollOnce()
+  })
+
+  el('btn-ais-clear').addEventListener('click', async () => {
+    await postApi('/api/as-it-stands/clear', {})
+    showToast('Cleared live state in to-the-flag')
+    await pollOnce()
+  })
+
   el('btn-save-config').addEventListener('click', async () => {
     const tokenVal = el('cfg-write-token').value.trim()
     setWriteToken(tokenVal)
@@ -432,6 +495,16 @@ function bindEvents() {
         lightEventGroup: el('cfg-light-group').value.trim(),
         marqueeTextGroup: el('cfg-marquee-group').value.trim(),
         greenClearMs: Number(el('cfg-green-ms').value || 4000),
+      },
+      asItStands: {
+        enabled: el('cfg-ais-enabled').checked,
+        toTheFlagUrl: el('cfg-ttf-url').value.trim(),
+        tier: el('ais-tier').value,
+        maxRows: Number(el('cfg-ais-max-rows').value || 10),
+        wdcTextGroup: el('cfg-ais-wdc-group').value.trim(),
+        wccTextGroup: el('cfg-ais-wcc-group').value.trim(),
+        titleTextGroup: el('cfg-ais-title-group').value.trim(),
+        pushTitleText: el('cfg-ais-push-title').checked,
       },
     }
     const res = await postApi('/api/config', patch)

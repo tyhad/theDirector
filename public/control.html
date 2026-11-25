@@ -17,6 +17,7 @@
         <span id="pill-mode" class="pill accent">AUTO</span>
         <span id="pill-f1dash" class="pill">F1 Dash: Offline</span>
         <span id="pill-liveoverlay" class="pill">LiveOverlay: Standby</span>
+        <span id="pill-totheflag" class="pill">to-the-flag: Standby</span>
       </div>
     </header>
 
@@ -108,6 +109,38 @@
             <button type="button" class="btn sm" data-light="OFF">LIGHTS OFF</button>
           </div>
         </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Live Championship ("As It Stands")</h2>
+            <span id="ais-status" class="muted tabular">Standby · Waiting for to-the-flag</span>
+          </div>
+
+          <div class="standings-controls">
+            <label for="ais-tier" class="muted">Race Tier</label>
+            <select id="ais-tier" aria-label="Race distance points tier">
+              <option value="full" selected>Full (100%)</option>
+              <option value="ge50">50–75% (ge50)</option>
+              <option value="ge25">25–50% (ge25)</option>
+              <option value="lt25">&lt;25% (lt25)</option>
+            </select>
+            <button id="btn-ais-refresh" type="button" class="btn sm primary">Refresh Now</button>
+            <button id="btn-ais-clear" type="button" class="btn sm">Clear Live</button>
+          </div>
+
+          <div id="ais-title-bar" class="standings-title-bar" hidden>—</div>
+
+          <div class="standings-grid">
+            <div class="standings-card">
+              <div class="standings-card-label">LIVE WDC (Top 10)</div>
+              <pre id="ais-wdc-pre" class="standings-pre tabular">No standings computed yet.</pre>
+            </div>
+            <div class="standings-card">
+              <div class="standings-card-label">LIVE WCC (Top 10)</div>
+              <pre id="ais-wcc-pre" class="standings-pre tabular">No standings computed yet.</pre>
+            </div>
+          </div>
+        </article>
       </div>
 
       <!-- Right column: recent events, replay player, topic health, settings -->
@@ -179,6 +212,8 @@
               <div class="toggle-grid">
                 <label class="toggle-item"><input id="cfg-lo-enabled" type="checkbox" /> Enable LiveOverlay Push</label>
                 <label class="toggle-item"><input id="cfg-lo-restore" type="checkbox" /> Restore Marquee on Idle</label>
+                <label class="toggle-item"><input id="cfg-ais-enabled" type="checkbox" /> Enable As It Stands</label>
+                <label class="toggle-item"><input id="cfg-ais-push-title" type="checkbox" /> Push LIVE TITLE</label>
               </div>
 
               <div class="form-grid two">
@@ -189,6 +224,14 @@
                 <div class="field">
                   <label for="cfg-lo-url">LiveOverlay URL</label>
                   <input id="cfg-lo-url" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ttf-url">to-the-flag URL</label>
+                  <input id="cfg-ttf-url" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ais-max-rows">Standings Max Rows</label>
+                  <input id="cfg-ais-max-rows" type="number" min="1" max="22" step="1" />
                 </div>
                 <div class="field">
                   <label for="cfg-flag-group">FLAG Event State Group</label>
@@ -205,6 +248,18 @@
                 <div class="field">
                   <label for="cfg-green-ms">GREEN Auto-Clear (ms)</label>
                   <input id="cfg-green-ms" type="number" min="0" max="30000" step="500" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ais-wdc-group">LIVE WDC Text Group</label>
+                  <input id="cfg-ais-wdc-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ais-wcc-group">LIVE WCC Text Group</label>
+                  <input id="cfg-ais-wcc-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ais-title-group">LIVE TITLE Text Group</label>
+                  <input id="cfg-ais-title-group" type="text" />
                 </div>
               </div>
 
