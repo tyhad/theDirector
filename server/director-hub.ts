@@ -1,0 +1,523 @@
+/**
+ * Central Auto-Director Orchestrator (`server/director-hub.ts`).
+ *
+ * Connects:
+ *   F1SseClient / ReplayLoader -> mergeF1State -> DelayBuffer (Spoiler Shield)
+ *     -> EventDetector -> AlertQueue -> LiveOverlayBridge (edge-triggered)
+ */
+
+import { resolve } from 'node:path'
+import { AlertQueue } from '../engine/alert-queue.ts'
+import { DelayBuffer } from '../engine/delay-buffer.ts'
+import { EventDetector } from '../engine/event-detector.ts'
+import type { EventDetectionResult } from '../engine/event-detector.ts'
+import { applyReplayFrame } from '../engine/merger.ts'
+import type {
+  DirectorAlert,
+  DirectorMode,
+  F1DirectorConfig,
+  F1LiveSnapshot,
+  LiveOverlayFlagValue,
+  LiveOverlayLightValue,
+  ReplayFrameLine,
+  TrackFlagState,
+} from '../engine/types.ts'
+import { ConfigStore } from './config-store.ts'
+import { LiveOverlayBridge } from './liveoverlay-bridge.ts'
+import type { LiveOverlayBridgeStatus } from './liveoverlay-bridge.ts'
+import { listReplayFixtures, ReplayLoader } from './replay-loader.ts'
+import type { ReplayStatus } from './replay-loader.ts'
+import { F1SseClient } from './sse-client.ts'
+import type { FetchLike, SseClientStatus } from './sse-client.ts'
+
+export interface RecentEventRecord {
+  id: string
+  kind: string
+  title: string
+  body: string
+  receivedAtMs: number
+  emittedAtMs: number | null
+}
+
+export interface DirectorHealthSnapshot {
+  status: 'ok'
+  version: string
+  mode: DirectorMode
+  uptimeMs: number
+  delaySec: number
+  bufferSize: number
+  f1Dash: SseClientStatus
+  liveOverlay: LiveOverlayBridgeStatus
+  replay: ReplayStatus
+}
+
+export interface OverrideCommand {
+  mode?: DirectorMode
+  forcedFlag?: LiveOverlayFlagValue
+  forcedLight?: LiveOverlayLightValue
+  forceClear?: boolean
+}
+
+export interface DevInjectPayload {
+  event?: 'initial' | 'update'
+  data: Record<string, unknown>
+  bypassDelay?: boolean
+}
+
+export interface DirectorHubOptions {
+  configPath: string
+  fixturesDir?: string
+  f1DashUrl?: string
+  liveOverlayUrl?: string
+  liveOverlaySecret?: string
+  autoStartSse?: boolean
+  tickIntervalMs?: number
+  now?: () => number
+  sseFetchFn?: FetchLike
+  bridgeFetchFn?: FetchLike
+  bridgeTimeoutMs?: number
+}
+
+const MAX_RECENT_EVENTS = 30
+
+const FLAG_TO_TRACK_STATE: Record<LiveOverlayFlagValue, TrackFlagState> = {
+  NONE: 'clear',
+  GREEN: 'clear',
+  YELLOW: 'yellow',
+  doubleYELLOW: 'double_yellow',
+  VSC: 'vsc',
+  SC: 'sc',
+  RED: 'red',
+  'Chequered Flag': 'chequered',
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+export class DirectorHub {
+  private readonly configStore: ConfigStore
+  private readonly fixturesDir: string
+  private readonly now: () => number
+  private readonly startedAtMs: number
+  private readonly autoStartSse: boolean
+  private readonly tickIntervalMs: number
+
+  private readonly delayBuffer: DelayBuffer<Record<string, unknown>>
+  private readonly detector: EventDetector
+  private readonly alertQueue: AlertQueue
+  private readonly sseClient: F1SseClient
+  private readonly replayLoader: ReplayLoader
+  private readonly bridge: LiveOverlayBridge
+
+  private rawState: Record<string, unknown> = {}
+  private lastDetection: EventDetectionResult
+  private mode: DirectorMode = 'auto'
+  private forcedFlag: LiveOverlayFlagValue = 'NONE'
+  private forcedLight: LiveOverlayLightValue = 'OFF'
+  private recentEvents: RecentEventRecord[] = []
+  private rawEventSeq = 0
+  private tickTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor(options: DirectorHubOptions) {
+    this.now = options.now ?? (() => Date.now())
+    this.startedAtMs = this.now()
+    this.fixturesDir = options.fixturesDir ?? resolve(process.cwd(), 'tests/fixtures')
+    this.autoStartSse = options.autoStartSse ?? true
+    this.tickIntervalMs = Math.max(20, options.tickIntervalMs ?? 100)
+
+    this.configStore = new ConfigStore({
+      filePath: options.configPath,
+      envDefaults: {
+        ...(options.f1DashUrl ? { f1DashUrl: options.f1DashUrl } : {}),
+        ...(options.liveOverlayUrl ? { liveOverlayUrl: options.liveOverlayUrl } : {}),
+      },
+    })
+
+    const initialConfig = this.configStore.get()
+    this.delayBuffer = new DelayBuffer<Record<string, unknown>>({
+      delaySec: initialConfig.delaySec,
+    })
+    this.detector = new EventDetector()
+    this.alertQueue = new AlertQueue({
+      alertDisplayMs: initialConfig.alertDisplayMs,
+      alertGapMs: initialConfig.alertGapMs,
+      maxAlertQueue: initialConfig.maxAlertQueue,
+    })
+    this.lastDetection = this.detector.tick(this.startedAtMs, initialConfig)
+
+    this.bridge = new LiveOverlayBridge({
+      baseUrl: initialConfig.liveOverlayUrl,
+      secret: options.liveOverlaySecret,
+      timeoutMs: options.bridgeTimeoutMs ?? 250,
+      fetchFn: options.bridgeFetchFn,
+      now: this.now,
+    })
+
+    this.sseClient = new F1SseClient({
+      baseUrl: initialConfig.f1DashUrl,
+      onFrame: (frame) => {
+        if (this.replayLoader.getStatus().active) {
+          return
+        }
+        this.ingestFrame(
+          { offsetMs: 0, event: frame.event, data: frame.data },
+          frame.receivedAtMs,
+        )
+      },
+      fetchFn: options.sseFetchFn,
+      now: this.now,
+    })
+
+    this.replayLoader = new ReplayLoader({
+      fixturesDir: this.fixturesDir,
+      onFrame: (frame, nowMs) => {
+        this.ingestFrame(frame, nowMs)
+      },
+      now: this.now,
+    })
+  }
+
+  async init(): Promise<F1DirectorConfig> {
+    const cfg = await this.configStore.load()
+    this.applyConfigRuntime(cfg)
+    return cfg
+  }
+
+  start(): void {
+    if (this.autoStartSse) {
+      this.sseClient.start()
+    }
+    if (this.tickTimer === null) {
+      this.tickTimer = setInterval(() => {
+        this.tick(this.now())
+      }, this.tickIntervalMs)
+    }
+  }
+
+  stop(): void {
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+    this.sseClient.stop()
+    this.replayLoader.stop()
+  }
+
+  private applyConfigRuntime(cfg: F1DirectorConfig): void {
+    this.delayBuffer.setDelaySec(cfg.delaySec)
+    this.sseClient.setUrl(cfg.f1DashUrl)
+    this.bridge.updateConnection({ baseUrl: cfg.liveOverlayUrl })
+  }
+
+  getConfig(): F1DirectorConfig {
+    return this.configStore.get()
+  }
+
+  async updateConfig(patch: Record<string, unknown>): Promise<F1DirectorConfig> {
+    const updated = await this.configStore.update(patch)
+    this.applyConfigRuntime(updated)
+    return updated
+  }
+
+  private recordRecentEvent(record: RecentEventRecord): void {
+    const existingIdx = this.recentEvents.findIndex((e) => e.id === record.id)
+    if (existingIdx >= 0) {
+      const existing = this.recentEvents[existingIdx]
+      if (existing) {
+        this.recentEvents[existingIdx] = {
+          ...existing,
+          emittedAtMs: record.emittedAtMs ?? existing.emittedAtMs,
+        }
+      }
+      return
+    }
+    this.recentEvents.push(record)
+    if (this.recentEvents.length > MAX_RECENT_EVENTS) {
+      this.recentEvents.splice(0, this.recentEvents.length - MAX_RECENT_EVENTS)
+    }
+  }
+
+  private captureRawSyncMarkers(frame: ReplayFrameLine, receivedAtMs: number): void {
+    const data = frame.data
+    if (isRecord(data.TrackStatus) && data.TrackStatus.Status !== undefined) {
+      const status = String(data.TrackStatus.Status)
+      const msg = typeof data.TrackStatus.Message === 'string' ? data.TrackStatus.Message : status
+      this.rawEventSeq += 1
+      this.recordRecentEvent({
+        id: `raw:track:${this.rawEventSeq}`,
+        kind: 'TRACK_STATUS',
+        title: `TrackStatus ${status}`,
+        body: msg,
+        receivedAtMs,
+        emittedAtMs: null,
+      })
+    }
+
+    if (isRecord(data.RaceControlMessages) && isRecord(data.RaceControlMessages.Messages)) {
+      const msgs = Object.values(data.RaceControlMessages.Messages)
+      for (const item of msgs) {
+        if (!isRecord(item) || typeof item.Message !== 'string') continue
+        this.rawEventSeq += 1
+        this.recordRecentEvent({
+          id: `raw:rc:${this.rawEventSeq}`,
+          kind: 'RACE_CONTROL',
+          title: typeof item.Category === 'string' ? item.Category : 'Race Control',
+          body: item.Message,
+          receivedAtMs,
+          emittedAtMs: null,
+        })
+      }
+    }
+
+    if (isRecord(data.LapCount) && data.LapCount.CurrentLap !== undefined) {
+      const lap = Number(data.LapCount.CurrentLap)
+      if (Number.isFinite(lap) && lap > 0) {
+        this.rawEventSeq += 1
+        this.recordRecentEvent({
+          id: `raw:lap:${lap}`,
+          kind: 'LAP',
+          title: `Lap ${lap}`,
+          body: `Lap ${lap} started`,
+          receivedAtMs,
+          emittedAtMs: null,
+        })
+      }
+    }
+  }
+
+  ingestFrame(frame: ReplayFrameLine, receivedAtMs = this.now()): void {
+    this.rawState = applyReplayFrame(this.rawState, frame)
+    if (frame.event === 'update') {
+      this.captureRawSyncMarkers(frame, receivedAtMs)
+    }
+    this.delayBuffer.push(this.rawState, receivedAtMs)
+  }
+
+  tick(nowMs = this.now()): F1LiveSnapshot {
+    const cfg = this.configStore.get()
+    const queueOpts = {
+      alertDisplayMs: cfg.alertDisplayMs,
+      alertGapMs: cfg.alertGapMs,
+      maxAlertQueue: cfg.maxAlertQueue,
+    }
+
+    if (this.mode === 'auto') {
+      const dueEntries = this.delayBuffer.drainDue(nowMs)
+      if (dueEntries.length > 0) {
+        for (const entry of dueEntries) {
+          this.lastDetection = this.detector.process(entry.state, nowMs, cfg)
+          for (const alert of this.lastDetection.alerts) {
+            this.alertQueue.enqueue(alert, nowMs, queueOpts)
+            this.recordAlertEvent(alert, entry.receivedAtMs, nowMs)
+          }
+        }
+      } else {
+        this.lastDetection = this.detector.tick(nowMs, cfg)
+        this.alertQueue.tick(nowMs, queueOpts)
+      }
+
+      const snapshot = this.getSnapshot(nowMs)
+      void this.bridge.apply(snapshot, cfg)
+      return snapshot
+    }
+
+    if (this.mode === 'manual') {
+      this.alertQueue.tick(nowMs, queueOpts)
+      return this.getSnapshot(nowMs)
+    }
+
+    // paused: keep buffering incoming data without pushing new transitions to LiveOverlay
+    return this.getSnapshot(nowMs)
+  }
+
+  private recordAlertEvent(alert: DirectorAlert, receivedAtMs: number, emittedAtMs: number): void {
+    this.recordRecentEvent({
+      id: alert.id,
+      kind: alert.kind,
+      title: alert.title,
+      body: alert.body,
+      receivedAtMs,
+      emittedAtMs,
+    })
+  }
+
+  async setDelay(params: {
+    delaySec?: number
+    deltaSec?: number
+    alignToEventId?: string
+  }, nowMs = this.now()): Promise<{ delaySec: number; alignedEventId?: string }> {
+    let nextDelay = this.delayBuffer.getDelaySec()
+    let alignedEventId: string | undefined
+
+    if (typeof params.alignToEventId === 'string' && params.alignToEventId.trim()) {
+      const targetId = params.alignToEventId.trim()
+      const found = this.recentEvents.find((e) => e.id === targetId)
+      if (!found) {
+        throw new Error(`Event "${targetId}" not found in recent events`)
+      }
+      const computedSec = Math.max(0, (nowMs - found.receivedAtMs) / 1000)
+      nextDelay = this.delayBuffer.setDelaySec(Math.round(computedSec * 10) / 10)
+      alignedEventId = found.id
+    } else if (typeof params.delaySec === 'number' && Number.isFinite(params.delaySec)) {
+      nextDelay = this.delayBuffer.setDelaySec(params.delaySec)
+    } else if (typeof params.deltaSec === 'number' && Number.isFinite(params.deltaSec)) {
+      nextDelay = this.delayBuffer.nudgeDelaySec(params.deltaSec)
+    }
+
+    await this.configStore.update({ delaySec: nextDelay })
+    return { delaySec: nextDelay, ...(alignedEventId ? { alignedEventId } : {}) }
+  }
+
+  async setOverride(cmd: OverrideCommand, nowMs = this.now()): Promise<F1LiveSnapshot> {
+    const cfg = this.configStore.get()
+
+    if (cmd.forceClear) {
+      this.mode = 'manual'
+      this.forcedFlag = 'NONE'
+      this.forcedLight = 'OFF'
+      this.alertQueue.clear()
+      await this.bridge.forceClear(cfg)
+      return this.getSnapshot(nowMs)
+    }
+
+    if (cmd.mode === 'auto' || cmd.mode === 'paused' || cmd.mode === 'manual') {
+      this.mode = cmd.mode
+    }
+
+    if (cmd.forcedFlag !== undefined) {
+      this.mode = 'manual'
+      this.forcedFlag = cmd.forcedFlag
+    }
+    if (cmd.forcedLight !== undefined) {
+      this.mode = 'manual'
+      this.forcedLight = cmd.forcedLight
+    }
+
+    const snapshot = this.getSnapshot(nowMs)
+    if (this.mode === 'manual' || this.mode === 'auto') {
+      await this.bridge.apply(snapshot, cfg)
+    }
+    return snapshot
+  }
+
+  async injectDevEvent(payload: DevInjectPayload, nowMs = this.now()): Promise<F1LiveSnapshot> {
+    const event = payload.event === 'initial' ? 'initial' : 'update'
+    const bypassDelay = payload.bypassDelay !== false
+    const effectiveReceivedMs = bypassDelay
+      ? nowMs - this.delayBuffer.getDelaySec() * 1000
+      : nowMs
+
+    if (event === 'initial') {
+      this.delayBuffer.clear()
+      this.detector.reset()
+      this.alertQueue.clear()
+      this.recentEvents = []
+      this.rawState = {}
+    }
+
+    this.ingestFrame({ offsetMs: 0, event, data: payload.data }, effectiveReceivedMs)
+    const snapshot = this.tick(nowMs)
+    await this.bridge.flush()
+    return snapshot
+  }
+
+  async listFixtures(): Promise<string[]> {
+    return listReplayFixtures(this.fixturesDir)
+  }
+
+  async controlReplay(params: {
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'speed'
+    fixture?: string
+    speed?: number
+    offsetMs?: number
+  }): Promise<ReplayStatus> {
+    if (params.action === 'start') {
+      if (!params.fixture) {
+        throw new Error('"fixture" is required when action is "start"')
+      }
+      // Isolate replay state from any previous live state
+      this.rawState = {}
+      this.delayBuffer.clear()
+      this.detector.reset()
+      this.alertQueue.clear()
+      this.recentEvents = []
+      this.bridge.resetTracking()
+      const status = await this.replayLoader.start({
+        fixture: params.fixture,
+        speed: params.speed,
+        offsetMs: params.offsetMs,
+      })
+      this.tick(this.now())
+      return status
+    }
+
+    if (params.action === 'pause') return this.replayLoader.pause()
+    if (params.action === 'resume') return this.replayLoader.resume()
+    if (params.action === 'stop') return this.replayLoader.stop()
+    if (params.action === 'speed') {
+      if (typeof params.speed !== 'number' || !Number.isFinite(params.speed)) {
+        throw new Error('"speed" must be a finite number')
+      }
+      return this.replayLoader.setSpeed(params.speed)
+    }
+
+    throw new Error(`Unsupported replay action: ${String(params.action)}`)
+  }
+
+  getRecentEvents(): RecentEventRecord[] {
+    return this.recentEvents.map((e) => ({ ...e }))
+  }
+
+  getSnapshot(nowMs = this.now()): F1LiveSnapshot {
+    const replayStatus = this.replayLoader.getStatus()
+    const sseStatus = this.sseClient.getStatus()
+    const isManual = this.mode === 'manual'
+
+    const liveOverlayFlag = isManual ? this.forcedFlag : this.lastDetection.liveOverlayFlag
+    const liveOverlayLight = isManual ? this.forcedLight : this.lastDetection.liveOverlayLight
+    const trackFlag = isManual
+      ? FLAG_TO_TRACK_STATE[this.forcedFlag]
+      : this.lastDetection.trackFlag
+
+    return {
+      mode: this.mode,
+      connected: sseStatus.connected || replayStatus.active,
+      replayActive: replayStatus.active,
+      delaySec: this.delayBuffer.getDelaySec(),
+      trackFlag,
+      liveOverlayFlag,
+      liveOverlayLight,
+      sessionName: this.lastDetection.sessionName,
+      sessionType: this.lastDetection.sessionType,
+      currentLap: this.lastDetection.currentLap,
+      totalLaps: this.lastDetection.totalLaps,
+      clockRemaining: this.lastDetection.clockRemaining,
+      rainfall: this.lastDetection.rainfall,
+      trackTempC: this.lastDetection.trackTempC,
+      airTempC: this.lastDetection.airTempC,
+      fastestLap: this.lastDetection.fastestLap ? { ...this.lastDetection.fastestLap } : null,
+      alert: this.alertQueue.snapshot(),
+      topicHealth: { ...this.lastDetection.topicHealth },
+      updatedAtMs: nowMs,
+    }
+  }
+
+  getHealth(nowMs = this.now()): DirectorHealthSnapshot {
+    return {
+      status: 'ok',
+      version: '0.1.0',
+      mode: this.mode,
+      uptimeMs: Math.max(0, nowMs - this.startedAtMs),
+      delaySec: this.delayBuffer.getDelaySec(),
+      bufferSize: this.delayBuffer.size(),
+      f1Dash: this.sseClient.getStatus(),
+      liveOverlay: this.bridge.getStatus(),
+      replay: this.replayLoader.getStatus(),
+    }
+  }
+
+  flushBridge(): Promise<void> {
+    return this.bridge.flush()
+  }
+}

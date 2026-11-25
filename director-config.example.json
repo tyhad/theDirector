@@ -1,0 +1,26 @@
+{
+  "f1DashUrl": "http://127.0.0.1:4000",
+  "liveOverlayUrl": "http://127.0.0.1:3000",
+  "delaySec": 25,
+  "alertDisplayMs": 5000,
+  "alertGapMs": 400,
+  "maxAlertQueue": 12,
+  "filters": {
+    "fastestLap": true,
+    "rain": true,
+    "drs": true,
+    "penalties": true,
+    "investigations": true,
+    "trackLimits": false,
+    "pitStops": false,
+    "blueFlag": false
+  },
+  "liveOverlay": {
+    "enabled": true,
+    "flagEventGroup": "FLAG",
+    "lightEventGroup": "LIGHT",
+    "marqueeTextGroup": "MID MARQUEE",
+    "greenClearMs": 4000,
+    "restoreMarqueeOnIdle": true
+  }
+}

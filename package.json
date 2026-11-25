@@ -4,10 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "bun --watch server/index.ts",
+    "start": "bun server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun run typecheck && bun test",
     "probe": "bun scripts/probe-f1-dash.mjs",
-    "build-fixture": "bun scripts/build-fixture.mjs"
+    "build-fixture": "bun scripts/build-fixture.mjs",
+    "dummy-race": "bun scripts/dummy-race.mjs"
   },
   "dependencies": {
     "@elysiajs/static": "^1.4.10",

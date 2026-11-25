@@ -3,6 +3,16 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.0-d2] - 2026-11-25
+
+### Added
+- Added `server/config-store.ts` & `director-config.example.json` for atomic config persistence and clamping.
+- Added `server/sse-client.ts` (`F1SseClient`) consuming `F1 Dash` `/api/realtime` SSE with exponential backoff reconnect and malformed-line resilience.
+- Added `server/replay-loader.ts` (`ReplayLoader`) for offline 2026 JSONL fixture playback (`start`/`pause`/`resume`/`stop`/`speed`) with path-traversal protection.
+- Added `server/liveoverlay-bridge.ts` (`LiveOverlayBridge`) driving `LiveOverlay` `F1_Portrait_2` (`FLAG`, `LIGHT`, `MID MARQUEE` save-and-restore) strictly edge-triggered with `250ms` timeout and fail-silent offline handling.
+- Added `server/director-hub.ts` (`DirectorHub`) and `server/index.ts` (Elysia API routes, LAN `DIRECTOR_WRITE_TOKEN` >= 16-char guard, `alignToEventId`, `FORCE CLEAR`, production `/api/dev/inject` gate).
+- Added `scripts/dummy-race.mjs` (`bun run dummy-race`) and Phase D2 tests (`tests/sse-client.test.mjs`, `tests/liveoverlay-bridge.test.mjs`, `tests/api.test.mjs`) plus `docs/PHASE_D2.md`.
+
 ## [0.1.0-d1] - 2026-11-25
 
 ### Added
