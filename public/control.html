@@ -143,7 +143,7 @@
         </article>
       </div>
 
-      <!-- Right column: recent events, replay player, topic health, settings -->
+      <!-- Right column: recent events, topic health, settings, collapsed replay -->
       <div class="col-stack">
         <article class="panel">
           <div class="panel-head">
@@ -152,35 +152,6 @@
           </div>
           <div id="event-list" class="event-list">
             <div class="muted">No events recorded yet.</div>
-          </div>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2 class="panel-title">Offline 2026 Replay</h2>
-            <span id="replay-progress" class="muted tabular">Idle</span>
-          </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="replay-fixture">Fixture (.jsonl)</label>
-              <select id="replay-fixture"></select>
-            </div>
-            <div class="field">
-              <label for="replay-speed">Playback speed</label>
-              <select id="replay-speed">
-                <option value="1">1×</option>
-                <option value="5" selected>5×</option>
-                <option value="10">10×</option>
-                <option value="25">25×</option>
-                <option value="60">60×</option>
-              </select>
-            </div>
-          </div>
-          <div class="btn-row">
-            <button id="btn-replay-start" type="button" class="btn sm primary">Start Replay</button>
-            <button id="btn-replay-pause" type="button" class="btn sm">Pause</button>
-            <button id="btn-replay-resume" type="button" class="btn sm">Resume</button>
-            <button id="btn-replay-stop" type="button" class="btn sm danger">Stop</button>
           </div>
         </article>
 
@@ -270,6 +241,40 @@
 
               <div class="btn-row">
                 <button id="btn-save-config" type="button" class="btn primary">Save Settings</button>
+              </div>
+            </div>
+          </details>
+        </article>
+
+        <article class="panel">
+          <details>
+            <summary>Dev: Offline 2026 Replay ▾</summary>
+            <div class="col-stack" style="margin-top: 12px;">
+              <div class="panel-head">
+                <span class="muted">Test tanpa sesi live</span>
+                <span id="replay-progress" class="muted tabular">Idle</span>
+              </div>
+              <div class="form-grid two">
+                <div class="field">
+                  <label for="replay-fixture">Fixture (.jsonl)</label>
+                  <select id="replay-fixture"></select>
+                </div>
+                <div class="field">
+                  <label for="replay-speed">Playback speed</label>
+                  <select id="replay-speed">
+                    <option value="1">1×</option>
+                    <option value="5" selected>5×</option>
+                    <option value="10">10×</option>
+                    <option value="25">25×</option>
+                    <option value="60">60×</option>
+                  </select>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-replay-start" type="button" class="btn sm primary">Start Replay</button>
+                <button id="btn-replay-pause" type="button" class="btn sm">Pause</button>
+                <button id="btn-replay-resume" type="button" class="btn sm">Resume</button>
+                <button id="btn-replay-stop" type="button" class="btn sm danger">Stop</button>
               </div>
             </div>
           </details>
