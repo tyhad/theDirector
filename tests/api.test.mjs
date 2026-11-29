@@ -59,6 +59,69 @@ describe('server/index & server/director-hub API', () => {
         }
         return new Response(JSON.stringify({ success: true }), { status: 200 })
       },
+      ttfFetchFn: async (url, init = {}) => {
+        if ((init.method || 'GET') === 'DELETE') {
+          return new Response(JSON.stringify({ ok: true, active: false }), { status: 200 })
+        }
+        return new Response(
+          JSON.stringify({
+            season: 2026,
+            asOfRound: 16,
+            round: 17,
+            kind: 'race',
+            tier: 'full',
+            liveApplied: false,
+            provisional: false,
+            wdc: [
+              {
+                rank: 1,
+                baseRank: 1,
+                deltaRank: 0,
+                driver: 'ANT',
+                name: 'Kimi Antonelli',
+                team: 'mercedes',
+                teamName: 'Mercedes',
+                points: 320,
+                basePoints: 320,
+                deltaPoints: 0,
+                status: 'alive',
+                gapToLeader: 0,
+                pointsToClinch: 90,
+              },
+            ],
+            wcc: [
+              {
+                rank: 1,
+                baseRank: 1,
+                deltaRank: 0,
+                team: 'mercedes',
+                name: 'Mercedes',
+                points: 548,
+                basePoints: 548,
+                deltaPoints: 0,
+                status: 'alive',
+                gapToLeader: 0,
+                pointsToClinch: 140,
+              },
+            ],
+            titleSummary: {
+              leader: 'ANT',
+              leaderPoints: 320,
+              second: 'NOR',
+              secondPoints: 298,
+              gap: 22,
+              leaderStatus: 'alive',
+              pointsToClinch: 90,
+              clinchedBy: null,
+              wccLeader: 'mercedes',
+              wccLeaderName: 'Mercedes',
+              wccGap: 61,
+              wccClinchedBy: null,
+            },
+          }),
+          { status: 200 },
+        )
+      },
       ...hubOptions,
     })
 
@@ -272,5 +335,28 @@ describe('server/index & server/director-hub API', () => {
     })
     expect(stopRes.status).toBe(200)
     expect(stopRes.json.replay.active).toBe(false)
+  })
+
+  test('supports /api/as-it-stands/refresh, /api/as-it-stands/clear, and exposes toTheFlag health', async () => {
+    const { app } = createTestContext()
+
+    const refreshRes = await reqJson(app, '/api/as-it-stands/refresh', {
+      method: 'POST',
+      body: {},
+    })
+    expect(refreshRes.status).toBe(200)
+    expect(refreshRes.json.success).toBe(true)
+    expect(refreshRes.json.asItStands.wdcText).toBe(' 1  ANT  320')
+    expect(refreshRes.json.toTheFlag.reachable).toBe(true)
+
+    const health = await reqJson(app, '/api/health')
+    expect(health.json.toTheFlag.computeCount).toBe(1)
+
+    const clearRes = await reqJson(app, '/api/as-it-stands/clear', {
+      method: 'POST',
+      body: {},
+    })
+    expect(clearRes.status).toBe(200)
+    expect(clearRes.json.cleared).toBe(true)
   })
 })

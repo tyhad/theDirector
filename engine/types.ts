@@ -160,6 +160,100 @@ export const DEFAULT_LIVEOVERLAY_MAPPING: LiveOverlayMappingConfig = {
   restoreMarqueeOnIdle: true,
 }
 
+export type DistanceTier = 'full' | 'ge50' | 'ge25' | 'lt25'
+
+export type ScoringSessionKind = 'race' | 'sprint'
+
+export interface AsItStandsConfig {
+  enabled: boolean
+  toTheFlagUrl: string
+  tier: DistanceTier
+  maxRows: number
+  minIntervalMs: number
+  wdcTextGroup: string
+  wccTextGroup: string
+  titleTextGroup: string
+  pushTitleText: boolean
+}
+
+export const DEFAULT_AS_IT_STANDS_CONFIG: AsItStandsConfig = {
+  enabled: true,
+  toTheFlagUrl: 'http://127.0.0.1:3100',
+  tier: 'full',
+  maxRows: 10,
+  minIntervalMs: 5000,
+  wdcTextGroup: 'LIVE WDC',
+  wccTextGroup: 'LIVE WCC',
+  titleTextGroup: 'LIVE TITLE',
+  pushTitleText: false,
+}
+
+export interface AsItStandsWdcRow {
+  rank: number
+  baseRank: number
+  deltaRank: number
+  driver: string
+  name: string
+  team: string
+  teamName: string
+  points: number
+  basePoints: number
+  deltaPoints: number
+  status: string
+  gapToLeader: number
+  pointsToClinch: number | null
+}
+
+export interface AsItStandsWccRow {
+  rank: number
+  baseRank: number
+  deltaRank: number
+  team: string
+  name: string
+  points: number
+  basePoints: number
+  deltaPoints: number
+  status: string
+  gapToLeader: number
+  pointsToClinch: number | null
+}
+
+export interface AsItStandsTitleSummary {
+  leader: string | null
+  leaderPoints: number
+  second: string | null
+  secondPoints: number
+  gap: number
+  leaderStatus: string | null
+  pointsToClinch: number | null
+  clinchedBy: string | null
+  wccLeader: string | null
+  wccLeaderName: string | null
+  wccGap: number
+  wccClinchedBy: string | null
+}
+
+export interface AsItStandsSnapshot {
+  season: number | null
+  asOfRound: number | null
+  round: number | null
+  kind: ScoringSessionKind | null
+  tier: DistanceTier
+  liveApplied: boolean
+  provisional: boolean
+  withheld: boolean
+  lap: number | null
+  totalLaps: number | null
+  sessionName: string | null
+  wdcText: string
+  wccText: string
+  titleText: string
+  titleSummary: AsItStandsTitleSummary | null
+  wdcTop: AsItStandsWdcRow[]
+  wccTop: AsItStandsWccRow[]
+  updatedAtMs: number
+}
+
 export interface F1DirectorConfig {
   f1DashUrl: string
   liveOverlayUrl: string
@@ -169,6 +263,7 @@ export interface F1DirectorConfig {
   maxAlertQueue: number
   filters: AlertFilterConfig
   liveOverlay: LiveOverlayMappingConfig
+  asItStands: AsItStandsConfig
 }
 
 export const DEFAULT_DIRECTOR_CONFIG: F1DirectorConfig = {
@@ -180,6 +275,7 @@ export const DEFAULT_DIRECTOR_CONFIG: F1DirectorConfig = {
   maxAlertQueue: 12,
   filters: DEFAULT_ALERT_FILTER_CONFIG,
   liveOverlay: DEFAULT_LIVEOVERLAY_MAPPING,
+  asItStands: DEFAULT_AS_IT_STANDS_CONFIG,
 }
 
 export interface F1LiveSnapshot {
@@ -206,5 +302,6 @@ export interface F1LiveSnapshot {
   } | null
   alert: DirectorAlertSnapshot
   topicHealth: TopicHealthMap
+  asItStands?: AsItStandsSnapshot | null
   updatedAtMs: number
 }

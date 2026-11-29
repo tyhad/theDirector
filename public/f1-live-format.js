@@ -153,6 +153,69 @@ export function formatLiveOverlayPill(liveOverlay) {
   return { text: 'LiveOverlay: Standby', tone: '', title: '' }
 }
 
+export function formatToTheFlagPill(toTheFlag) {
+  if (!toTheFlag || typeof toTheFlag !== 'object') {
+    return { text: 'to-the-flag: Standby', tone: '', title: '' }
+  }
+  if (toTheFlag.enabled === false) {
+    return { text: 'to-the-flag: Disabled', tone: '', title: '' }
+  }
+  if (toTheFlag.withheld === true) {
+    return {
+      text: 'to-the-flag: Withheld (Frozen)',
+      tone: 'yellow',
+      title: 'TimingData is withheld — keeping last valid standings',
+    }
+  }
+  if (toTheFlag.reachable === true) {
+    return { text: `to-the-flag: OK (${toTheFlag.computeCount ?? 0})`, tone: 'green', title: '' }
+  }
+  if (toTheFlag.reachable === false) {
+    const err = typeof toTheFlag.lastError === 'string' ? toTheFlag.lastError : ''
+    const authMatch = err.match(/HTTP\s+(401|403)\b/)
+    if (authMatch) {
+      return {
+        text: `to-the-flag: Auth Error (${authMatch[1]})`,
+        tone: 'yellow',
+        title: err || 'Check TTF_WRITE_TOKEN in .env',
+      }
+    }
+    return {
+      text: 'to-the-flag: Offline',
+      tone: 'red',
+      title: err || 'to-the-flag is not reachable',
+    }
+  }
+  return { text: 'to-the-flag: Standby', tone: '', title: '' }
+}
+
+export function formatAsItStandsStatus(snap) {
+  if (!snap || typeof snap !== 'object') {
+    return 'Standby · Waiting for to-the-flag'
+  }
+  if (snap.withheld) {
+    return 'Timing Withheld · Last standings frozen'
+  }
+  const parts = []
+  if (snap.provisional) {
+    parts.push('Provisional')
+  } else if (snap.liveApplied) {
+    parts.push(snap.kind === 'sprint' ? 'Live Sprint' : 'Live Race')
+  } else {
+    parts.push('Baseline Standings')
+  }
+  if (typeof snap.round === 'number' && snap.round > 0) {
+    parts.push(`R${snap.round}`)
+  }
+  if (typeof snap.lap === 'number' && snap.lap > 0) {
+    parts.push(snap.totalLaps ? `Lap ${snap.lap}/${snap.totalLaps}` : `Lap ${snap.lap}`)
+  }
+  if (snap.tier && snap.tier !== 'full') {
+    parts.push(`Tier ${snap.tier}`)
+  }
+  return parts.join(' · ')
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.DirectorFormat = {
     FLAG_DISPLAY,
@@ -166,5 +229,7 @@ if (typeof globalThis !== 'undefined') {
     formatReplayProgress,
     summarizeTopicHealth,
     formatLiveOverlayPill,
+    formatToTheFlagPill,
+    formatAsItStandsStatus,
   }
 }

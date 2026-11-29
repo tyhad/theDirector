@@ -8,14 +8,19 @@ import { MIN_ALERT_GAP_MS } from '../engine/alert-queue.ts'
 import { MAX_DELAY_SEC, MIN_DELAY_SEC } from '../engine/delay-buffer.ts'
 import {
   DEFAULT_ALERT_FILTER_CONFIG,
+  DEFAULT_AS_IT_STANDS_CONFIG,
   DEFAULT_DIRECTOR_CONFIG,
   DEFAULT_LIVEOVERLAY_MAPPING,
 } from '../engine/types.ts'
 import type {
   AlertFilterConfig,
+  AsItStandsConfig,
+  DistanceTier,
   F1DirectorConfig,
   LiveOverlayMappingConfig,
 } from '../engine/types.ts'
+
+const VALID_TIERS = new Set<DistanceTier>(['full', 'ge50', 'ge25', 'lt25'])
 
 const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -54,6 +59,7 @@ export function normalizeDirectorConfig(
   const input = isRecord(raw) ? raw : {}
   const rawFilters = isRecord(input.filters) ? input.filters : {}
   const rawOverlay = isRecord(input.liveOverlay) ? input.liveOverlay : {}
+  const rawAsItStands = isRecord(input.asItStands) ? input.asItStands : {}
 
   const filters: AlertFilterConfig = {
     fastestLap: boolOr(rawFilters.fastestLap, base.filters.fastestLap ?? DEFAULT_ALERT_FILTER_CONFIG.fastestLap),
@@ -78,6 +84,24 @@ export function normalizeDirectorConfig(
     ),
   }
 
+  const baseAs = base.asItStands ?? DEFAULT_AS_IT_STANDS_CONFIG
+  const rawTier = typeof rawAsItStands.tier === 'string' ? rawAsItStands.tier.trim() : ''
+  const tier: DistanceTier = VALID_TIERS.has(rawTier as DistanceTier)
+    ? (rawTier as DistanceTier)
+    : baseAs.tier
+
+  const asItStands: AsItStandsConfig = {
+    enabled: boolOr(rawAsItStands.enabled, baseAs.enabled ?? DEFAULT_AS_IT_STANDS_CONFIG.enabled),
+    toTheFlagUrl: cleanUrl(rawAsItStands.toTheFlagUrl, baseAs.toTheFlagUrl),
+    tier,
+    maxRows: Math.floor(clampNumber(rawAsItStands.maxRows, baseAs.maxRows, 1, 22)),
+    minIntervalMs: Math.round(clampNumber(rawAsItStands.minIntervalMs, baseAs.minIntervalMs, 1000, 60_000)),
+    wdcTextGroup: cleanGroupName(rawAsItStands.wdcTextGroup, baseAs.wdcTextGroup),
+    wccTextGroup: cleanGroupName(rawAsItStands.wccTextGroup, baseAs.wccTextGroup),
+    titleTextGroup: cleanGroupName(rawAsItStands.titleTextGroup, baseAs.titleTextGroup),
+    pushTitleText: boolOr(rawAsItStands.pushTitleText, baseAs.pushTitleText ?? DEFAULT_AS_IT_STANDS_CONFIG.pushTitleText),
+  }
+
   return {
     f1DashUrl: cleanUrl(input.f1DashUrl, base.f1DashUrl),
     liveOverlayUrl: cleanUrl(input.liveOverlayUrl, base.liveOverlayUrl),
@@ -87,6 +111,7 @@ export function normalizeDirectorConfig(
     maxAlertQueue: Math.floor(clampNumber(input.maxAlertQueue, base.maxAlertQueue, 1, 50)),
     filters,
     liveOverlay,
+    asItStands,
   }
 }
 
@@ -109,7 +134,9 @@ export async function writeFileAtomic(filePath: string, content: string): Promis
 
 export interface ConfigStoreOptions {
   filePath: string
-  envDefaults?: Partial<Pick<F1DirectorConfig, 'f1DashUrl' | 'liveOverlayUrl'>>
+  envDefaults?: Partial<Pick<F1DirectorConfig, 'f1DashUrl' | 'liveOverlayUrl'>> & {
+    toTheFlagUrl?: string
+  }
 }
 
 export class ConfigStore {
@@ -120,7 +147,11 @@ export class ConfigStore {
 
   constructor(options: ConfigStoreOptions) {
     this.filePath = options.filePath
-    this.defaults = normalizeDirectorConfig(options.envDefaults ?? {}, DEFAULT_DIRECTOR_CONFIG)
+    const envRaw: Record<string, unknown> = { ...(options.envDefaults ?? {}) }
+    if (options.envDefaults?.toTheFlagUrl) {
+      envRaw.asItStands = { toTheFlagUrl: options.envDefaults.toTheFlagUrl }
+    }
+    this.defaults = normalizeDirectorConfig(envRaw, DEFAULT_DIRECTOR_CONFIG)
     this.current = this.cloneConfig(this.defaults)
   }
 
@@ -129,6 +160,7 @@ export class ConfigStore {
       ...cfg,
       filters: { ...cfg.filters },
       liveOverlay: { ...cfg.liveOverlay },
+      asItStands: { ...cfg.asItStands },
     }
   }
 
