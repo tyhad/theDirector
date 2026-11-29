@@ -3,6 +3,19 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-11-29 (Phase L — Live "As It Stands" WDC/WCC)
+
+### Added
+- Added pure scoring extractor and aligned Top-10 monospace formatter in `engine/live-order.ts` (`detectScoringSessionKind`, `extractLiveOrder`, `formatLiveWdcText`, `formatLiveWccText`, `formatLiveTitleText`) with `TimingData.Withheld` freeze guard and stable `orderHash`.
+- Added `server/as-it-stands-bridge.ts` (`AsItStandsBridge`) forwarding Spoiler-Shield-delayed race/sprint running order to `to-the-flag` (`POST /api/live/state`, 100% in-memory, throttled `>= 5s`, deduplicated by `orderHash` + tier, optional `TTF_WRITE_TOKEN` Bearer auth) and pushing edge-triggered `LIVE WDC`, `LIVE WCC`, and optional `LIVE TITLE` text groups to `LiveOverlay`.
+- Added `POST /api/as-it-stands/refresh`, `POST /api/as-it-stands/clear`, `toTheFlag` health telemetry in `server/director-hub.ts` and `server/index.ts`, plus `asItStands` config persistence in `server/config-store.ts`, `director-config.example.json`, and `.env.example` (`TO_THE_FLAG_URL`, `TTF_WRITE_TOKEN`).
+- Added Live "As It Stands" status pill, refresh/clear controls, and settings toggles in the Director Control Panel (`public/control.html`, `public/control.js`, `public/f1-live-format.js`, `public/styles.css`).
+- Added `tests/live-order.test.mjs`, `tests/as-it-stands-bridge.test.mjs`, and expanded `tests/api.test.mjs`, `tests/liveoverlay-bridge.test.mjs`, and `tests/f1-live-format.test.mjs` (77/77 tests passing across 11 files).
+- Added `docs/PHASE_L.md` documenting the Phase L pipeline, `LiveOverlay` text formats, configuration, and verification.
+
+### Changed
+- Collapsed **Offline 2026 Replay** inside a **Dev** drawer in `public/control.html` to keep the live watchalong Control Panel clean during race broadcasts.
+
 ## [0.1.0] - 2026-11-25 (Phase D3 — MVP Release)
 
 ### Added

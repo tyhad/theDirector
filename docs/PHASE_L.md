@@ -58,3 +58,11 @@ API endpoints added to `theDirector`:
 
 - `POST /api/as-it-stands/refresh` — Force immediate recompute & push to `LiveOverlay`.
 - `POST /api/as-it-stands/clear` — Clear in-memory live state in `to-the-flag` (`DELETE /api/live/state`).
+
+## Verification
+
+- **Automated**:
+  - `bun run typecheck` (`tsc --noEmit`) passes with exit code `0`.
+  - `bun run test` passes `77/77` tests across 11 files, covering `engine/live-order.ts` purity & 2026 fixture replay (`tests/live-order.test.mjs`), `AsItStandsBridge` throttling/dedup/fail-silent/withheld-freeze (`tests/as-it-stands-bridge.test.mjs`), `LiveOverlayBridge.pushTexts` edge-triggering (`tests/liveoverlay-bridge.test.mjs`), Control Panel formatter & anti-XSS invariants (`tests/f1-live-format.test.mjs`), and API endpoints (`tests/api.test.mjs`).
+- **Manual (Browser / Live Watchalong)**:
+  - Verified during real usage with no issues across the Control Panel (including the collapsed **Offline 2026 Replay** under the **Dev** drawer), `to-the-flag`, and `LiveOverlay` (`F1_Portrait_2`).
