@@ -127,4 +127,97 @@ describe('server/sse-client (F1 Dash SSE consumer)', () => {
     expect(frames[1].data.TrackStatus.Status).toBe('5')
     expect(client.getStatus().connected).toBe(true)
   })
+
+  test('noDataTimeoutMs forces reconnect when keep-alives arrive without real F1 data, and reconnectNow() resets immediately', async () => {
+    let connectCount = 0
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === '/api/realtime') {
+          connectCount += 1
+          const attempt = connectCount
+          const stream = new ReadableStream({
+            start(controller) {
+              const enc = new TextEncoder()
+              controller.enqueue(enc.encode(': keepalive\n\n'))
+              if (attempt >= 2) {
+                controller.enqueue(enc.encode('event: initial\ndata: {"TrackStatus":{"Status":"1"}}\n\n'))
+              }
+            },
+          })
+          return new Response(stream, {
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    cleanups.push(() => server.stop(true))
+
+    const frames = []
+    const client = new F1SseClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      onFrame: (f) => frames.push(f),
+      baseBackoffMs: 25,
+      maxBackoffMs: 50,
+      staleTimeoutMs: 5000,
+      noDataTimeoutMs: 120,
+    })
+    cleanups.push(() => client.stop())
+
+    client.start()
+    await waitFor(() => connectCount >= 2 && frames.length >= 1)
+    expect(frames.length).toBeGreaterThanOrEqual(1)
+
+    const beforeReconnect = connectCount
+    client.reconnectNow()
+    await waitFor(() => connectCount > beforeReconnect)
+    expect(connectCount).toBeGreaterThan(beforeReconnect)
+  })
+
+  test('shouldPauseNoDataWatchdog suppresses noDataTimeoutMs reconnect when session has ended', async () => {
+    let connectCount = 0
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === '/api/realtime') {
+          connectCount += 1
+          const stream = new ReadableStream({
+            start(controller) {
+              const enc = new TextEncoder()
+              controller.enqueue(enc.encode('event: initial\ndata: {"SessionStatus":{"Status":"Ends"}}\n\n'))
+            },
+          })
+          return new Response(stream, {
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    cleanups.push(() => server.stop(true))
+
+    let paused = false
+    const client = new F1SseClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      onFrame: () => { paused = true },
+      baseBackoffMs: 25,
+      maxBackoffMs: 50,
+      staleTimeoutMs: 5000,
+      noDataTimeoutMs: 60,
+      shouldPauseNoDataWatchdog: () => paused,
+    })
+    cleanups.push(() => client.stop())
+
+    client.start()
+    await waitFor(() => paused === true)
+    await Bun.sleep(180)
+    expect(connectCount).toBe(1)
+    expect(client.getStatus().connected).toBe(true)
+    expect(client.getStatus().lastError).toBeNull()
+  })
 })

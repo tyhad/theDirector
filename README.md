@@ -2,12 +2,13 @@
 
 Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that ingests unauthenticated public F1 live timing from `F1 Dash`, applies a server-side **Spoiler Shield** delay buffer, and automatically drives `LiveOverlay` (`F1_Portrait_2` — `FLAG`, `LIGHT`, and `MID MARQUEE`) with **0 extra OBS Browser Sources**.
 
-## Status — `v0.2.0` (MVP + Phase L Complete)
+## Status — `v0.2.2` (MVP + Phase L + Tebak Podium + Stability)
 - **Phase D0** *(complete)*: Repo foundation, No-F1TV live probe, contracts, and 2026 replay fixtures.
 - **Phase D1** *(complete)*: Core pure engine (`engine/`: `merger`, `delay-buffer`, `event-detector`, `alert-queue`) + unit and 2026 replay tests.
 - **Phase D2** *(complete)*: Elysia server (`:3200`), F1 Dash SSE client, offline replay loader, edge-triggered `LiveOverlay` driver (`FLAG`/`LIGHT`/`MID MARQUEE`), LAN write-token guard, and `dummy-race` dry-run script.
 - **Phase D3** *(complete)*: Mobile-friendly offline Director Control Panel (`/`) with Spoiler Shield sync, Master Switch (`AUTO / PAUSE / FORCE CLEAR`), Topic Health monitor, Manual Backup, and 2026 Replay Player.
 - **Phase L** *(complete)*: Live **"As It Stands"** WDC/WCC integration — feeds Spoiler-Shield-delayed running order into `to-the-flag` (`:3100`, 100% in-memory) and pushes aligned Top-10 `LIVE WDC`, `LIVE WCC`, and optional `LIVE TITLE` text groups to `LiveOverlay` (`F1_Portrait_2`) with zero F1TV auth.
+- **Tebak Podium F1 & Reliability** *(complete)*: Pure No-F1TV auto-lifecycle (`engine/podium-lifecycle.ts`, `server/podium-bridge.ts`: H-5m `open` → `lock` → `resolve`), 10s downstream health probes + auto-resync, 1-click **`↻ Reconnect`** (`POST /api/reconnect`), `F1 Dash: Stale` detection, and auto-pruning daily logs (`logs/director-YYYY-MM-DD.log`, 14-day retention, 2MB/day cap).
 
 ---
 
@@ -55,8 +56,8 @@ bun run build-fixture  # Build 2026 SSE replay fixtures from free OpenF1 data
 ```
 
 ## Architecture & Documentation
-- [`engine/`](./engine/) — Pure TypeScript core (`types.ts`, `merger.ts`, `delay-buffer.ts`, `event-detector.ts`, `alert-queue.ts`, `live-order.ts`)
-- [`server/`](./server/) — `config-store.ts`, `sse-client.ts`, `replay-loader.ts`, `liveoverlay-bridge.ts`, `as-it-stands-bridge.ts`, `director-hub.ts`, `index.ts`
+- [`engine/`](./engine/) — Pure TypeScript core (`types.ts`, `merger.ts`, `delay-buffer.ts`, `event-detector.ts`, `alert-queue.ts`, `live-order.ts`, `podium-lifecycle.ts`)
+- [`server/`](./server/) — `config-store.ts`, `sse-client.ts`, `replay-loader.ts`, `liveoverlay-bridge.ts`, `as-it-stands-bridge.ts`, `podium-bridge.ts`, `error-log.ts`, `director-hub.ts`, `index.ts`
 - [`public/`](./public/) — `control.html`, `control.js`, `f1-live-format.js`, `styles.css` (zero CDN, strict `textContent`)
 - [`AGENTS.md`](./AGENTS.md) — Repo hard rules & 100% Gemini model/swarm policy
 - [`docs/SPEC.md`](./docs/SPEC.md) — Architecture, No-F1TV contract, `F1_Portrait_2` state mapping, API spec

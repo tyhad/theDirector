@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import {
   formatAsItStandsStatus,
   formatDelayLabel,
+  formatF1DashPill,
   formatFlagBadge,
   formatLapLabel,
   formatLightBadge,
@@ -114,6 +115,16 @@ describe('public/f1-live-format.js', () => {
       }),
     ).toBe('Live Race · R17 · Lap 35/57')
     expect(formatAsItStandsStatus({ withheld: true })).toContain('Timing Withheld')
+
+    expect(formatF1DashPill(null, { active: true, fixtureName: 'race.jsonl' }, 1000)).toEqual({
+      text: 'Replay: race.jsonl',
+      tone: 'purple',
+      title: '',
+    })
+    expect(formatF1DashPill({ connected: false, lastError: 'ECONNREFUSED', reconnectAttempts: 3 }, null, 1000).tone).toBe('red')
+    expect(formatF1DashPill({ connected: true, lastEventAtMs: null }, null, 1000).tone).toBe('yellow')
+    expect(formatF1DashPill({ connected: true, lastEventAtMs: 1000 }, null, 100_000).tone).toBe('yellow')
+    expect(formatF1DashPill({ connected: true, lastEventAtMs: 95_000 }, null, 100_000).tone).toBe('green')
   })
 })
 

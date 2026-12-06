@@ -254,6 +254,32 @@ export interface AsItStandsSnapshot {
   updatedAtMs: number
 }
 
+export interface PodiumAutoConfig {
+  enabled: boolean
+  includeSprint: boolean
+  openBeforeStartMin: number
+  topFinishCount: number
+}
+
+export const DEFAULT_PODIUM_AUTO_CONFIG: PodiumAutoConfig = {
+  enabled: true,
+  includeSprint: true,
+  openBeforeStartMin: 5,
+  topFinishCount: 10,
+}
+
+export interface PodiumBridgeStatus {
+  enabled: boolean
+  reachable: boolean | null
+  baseUrl: string
+  lastSuccessAtMs: number | null
+  lastError: string | null
+  pushCount: number
+  lastRaceId: string | null
+  lastAction: 'open' | 'lock' | 'resolve' | null
+  sentActions: string[]
+}
+
 export interface F1DirectorConfig {
   f1DashUrl: string
   liveOverlayUrl: string
@@ -264,6 +290,7 @@ export interface F1DirectorConfig {
   filters: AlertFilterConfig
   liveOverlay: LiveOverlayMappingConfig
   asItStands: AsItStandsConfig
+  podium: PodiumAutoConfig
 }
 
 export const DEFAULT_DIRECTOR_CONFIG: F1DirectorConfig = {
@@ -276,6 +303,7 @@ export const DEFAULT_DIRECTOR_CONFIG: F1DirectorConfig = {
   filters: DEFAULT_ALERT_FILTER_CONFIG,
   liveOverlay: DEFAULT_LIVEOVERLAY_MAPPING,
   asItStands: DEFAULT_AS_IT_STANDS_CONFIG,
+  podium: DEFAULT_PODIUM_AUTO_CONFIG,
 }
 
 export interface F1LiveSnapshot {
@@ -303,5 +331,6 @@ export interface F1LiveSnapshot {
   alert: DirectorAlertSnapshot
   topicHealth: TopicHealthMap
   asItStands?: AsItStandsSnapshot | null
+  podiumAuto?: PodiumBridgeStatus
   updatedAtMs: number
 }

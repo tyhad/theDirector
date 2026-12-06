@@ -28,6 +28,7 @@ import type {
   ScoringSessionKind,
 } from '../engine/types.ts'
 import type { FetchLike } from './sse-client.ts'
+import { logDirectorError, logDirectorInfo } from './error-log.ts'
 
 export interface AsItStandsBridgeStatus {
   enabled: boolean
@@ -46,7 +47,7 @@ export interface AsItStandsBridgeOptions {
   timeoutMs?: number
   fetchFn?: FetchLike
   now?: () => number
-  onSnapshot?: (snapshot: AsItStandsSnapshot, config: F1DirectorConfig) => Promise<void> | void
+  onSnapshot?: (snapshot: AsItStandsSnapshot, config: F1DirectorConfig) => Promise<boolean | void> | boolean | void
 }
 
 export class AsItStandsBridge {
@@ -58,7 +59,7 @@ export class AsItStandsBridge {
   private readonly onSnapshot?: (
     snapshot: AsItStandsSnapshot,
     config: F1DirectorConfig,
-  ) => Promise<void> | void
+  ) => Promise<boolean | void> | boolean | void
 
   private enabled = true
   private reachable: boolean | null = null
@@ -68,6 +69,7 @@ export class AsItStandsBridge {
   private lastOrderHash: string | null = null
   private lastKey: string | null = null
   private lastComputeAtMs: number | null = null
+  private lastAttemptAtMs: number | null = null
   private withheld = false
   private snapshot: AsItStandsSnapshot | null = null
   private inFlight: Promise<AsItStandsSnapshot | null> | null = null
@@ -75,7 +77,7 @@ export class AsItStandsBridge {
   constructor(options: AsItStandsBridgeOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.writeToken = (options.writeToken ?? '').trim()
-    this.timeoutMs = Math.max(50, options.timeoutMs ?? 400)
+    this.timeoutMs = Math.max(50, options.timeoutMs ?? 2000)
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.now = options.now ?? (() => Date.now())
     this.onSnapshot = options.onSnapshot
@@ -94,6 +96,7 @@ export class AsItStandsBridge {
     this.lastOrderHash = null
     this.lastKey = null
     this.lastComputeAtMs = null
+    this.lastAttemptAtMs = null
     this.withheld = false
   }
 
@@ -165,14 +168,17 @@ export class AsItStandsBridge {
       if (key === this.lastKey && this.snapshot !== null) {
         return Promise.resolve(this.snapshot)
       }
-      if (this.lastComputeAtMs !== null && nowMs - this.lastComputeAtMs < asCfg.minIntervalMs) {
+      if (this.lastAttemptAtMs !== null && nowMs - this.lastAttemptAtMs < asCfg.minIntervalMs) {
         return Promise.resolve(this.snapshot)
       }
     }
 
+    this.lastAttemptAtMs = nowMs
     const run = (async (): Promise<AsItStandsSnapshot | null> => {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+      const prevError = this.lastError
+      const wasReachable = this.reachable
       try {
         const res = await this.fetchFn(`${this.baseUrl}/api/live/state`, {
           method: 'POST',
@@ -192,6 +198,9 @@ export class AsItStandsBridge {
         if (!res.ok) {
           this.reachable = res.status < 500 && res.status !== 401 && res.status !== 403 ? true : false
           this.lastError = `to-the-flag HTTP ${res.status} on POST /api/live/state`
+          if (wasReachable !== this.reachable || prevError !== this.lastError) {
+            logDirectorError('to-the-flag.http', this.lastError, { baseUrl: this.baseUrl })
+          }
           return this.snapshot
         }
 
@@ -241,16 +250,21 @@ export class AsItStandsBridge {
         this.lastError = null
         this.computeCount += 1
         this.lastOrderHash = order.orderHash
-        this.lastKey = key
         this.lastComputeAtMs = nowMs
 
-        if (this.onSnapshot) {
-          await this.onSnapshot(nextSnapshot, config)
+        const pushResult = this.onSnapshot ? await this.onSnapshot(nextSnapshot, config) : true
+        if (pushResult === false) {
+          this.lastKey = null
+        } else {
+          this.lastKey = key
         }
         return nextSnapshot
       } catch (err) {
         this.reachable = false
         this.lastError = err instanceof Error ? err.message : String(err)
+        if (wasReachable !== false || prevError !== this.lastError) {
+          logDirectorError('to-the-flag.network', this.lastError, { baseUrl: this.baseUrl })
+        }
         return this.snapshot
       } finally {
         clearTimeout(timer)
@@ -291,6 +305,46 @@ export class AsItStandsBridge {
       this.reachable = false
       this.lastError = err instanceof Error ? err.message : String(err)
       return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async checkHealth(): Promise<{ reachable: boolean; recovered: boolean }> {
+    const wasUnreachable = this.reachable === false
+    const prevError = this.lastError
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    try {
+      const res = await this.fetchFn(`${this.baseUrl}/api/health`, {
+        method: 'GET',
+        headers: this.buildHeaders(false),
+        signal: controller.signal,
+      })
+      if (!res.ok) {
+        this.reachable = false
+        this.lastError = `to-the-flag HTTP ${res.status} on GET /api/health`
+        if (!wasUnreachable || prevError !== this.lastError) {
+          logDirectorError('to-the-flag.health', this.lastError, { baseUrl: this.baseUrl })
+        }
+        return { reachable: false, recovered: false }
+      }
+      this.reachable = true
+      this.lastSuccessAtMs = this.now()
+      this.lastError = null
+      if (wasUnreachable) {
+        this.resetTracking()
+        logDirectorInfo('to-the-flag', 'RECOVERED', { baseUrl: this.baseUrl })
+        return { reachable: true, recovered: true }
+      }
+      return { reachable: true, recovered: false }
+    } catch (err) {
+      this.reachable = false
+      this.lastError = err instanceof Error ? err.message : String(err)
+      if (!wasUnreachable || prevError !== this.lastError) {
+        logDirectorError('to-the-flag.health', this.lastError, { baseUrl: this.baseUrl })
+      }
+      return { reachable: false, recovered: false }
     } finally {
       clearTimeout(timer)
     }

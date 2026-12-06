@@ -124,6 +124,47 @@ export function summarizeTopicHealth(topicHealth) {
     })
 }
 
+export function formatF1DashPill(f1Dash, replay, nowMs = Date.now()) {
+  if (replay && replay.active) {
+    return {
+      text: `Replay: ${replay.fixtureName || 'Active'}`,
+      tone: 'purple',
+      title: '',
+    }
+  }
+  if (!f1Dash || f1Dash.connected !== true) {
+    const err = typeof f1Dash?.lastError === 'string' ? f1Dash.lastError : ''
+    const attempts = Number(f1Dash?.reconnectAttempts || 0)
+    const detail = [err, attempts > 0 ? `Attempts: ${attempts}` : ''].filter(Boolean).join(' · ')
+    return {
+      text: 'F1 Dash: Offline',
+      tone: 'red',
+      title: detail || 'F1 Dash SSE is disconnected',
+    }
+  }
+  if (f1Dash.lastEventAtMs === null || f1Dash.lastEventAtMs === undefined) {
+    return {
+      text: 'F1 Dash: Waiting Data',
+      tone: 'yellow',
+      title: 'SSE connected, waiting for first F1 frame',
+    }
+  }
+  const ageMs = Math.max(0, Number(nowMs) - Number(f1Dash.lastEventAtMs))
+  const rel = formatRelativeAge(f1Dash.lastEventAtMs, nowMs)
+  if (ageMs > 90_000) {
+    return {
+      text: `F1 Dash: Stale (${rel})`,
+      tone: 'yellow',
+      title: 'Connected to SSE, no fresh F1 update > 90s',
+    }
+  }
+  return {
+    text: `F1 Dash: Connected (${rel})`,
+    tone: 'green',
+    title: '',
+  }
+}
+
 export function formatLiveOverlayPill(liveOverlay) {
   if (!liveOverlay || typeof liveOverlay !== 'object') {
     return { text: 'LiveOverlay: Standby', tone: '', title: '' }
@@ -228,6 +269,7 @@ if (typeof globalThis !== 'undefined') {
     formatRelativeAge,
     formatReplayProgress,
     summarizeTopicHealth,
+    formatF1DashPill,
     formatLiveOverlayPill,
     formatToTheFlagPill,
     formatAsItStandsStatus,

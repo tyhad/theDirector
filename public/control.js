@@ -7,6 +7,7 @@
 import {
   formatAsItStandsStatus,
   formatDelayLabel,
+  formatF1DashPill,
   formatFlagBadge,
   formatLapLabel,
   formatLightBadge,
@@ -102,16 +103,10 @@ function renderLiveSnapshot(live, health) {
   modePill.className = `pill ${live.mode === 'auto' ? 'green' : live.mode === 'paused' ? 'yellow' : 'orange'}`
 
   const f1Pill = el('pill-f1dash')
-  if (health?.replay?.active) {
-    f1Pill.textContent = `Replay: ${health.replay.fixtureName || 'Active'}`
-    f1Pill.className = 'pill purple'
-  } else if (health?.f1Dash?.connected) {
-    f1Pill.textContent = 'F1 Dash: Connected'
-    f1Pill.className = 'pill green'
-  } else {
-    f1Pill.textContent = 'F1 Dash: Offline'
-    f1Pill.className = 'pill'
-  }
+  const f1Info = formatF1DashPill(health?.f1Dash, health?.replay, live?.updatedAtMs || Date.now())
+  f1Pill.textContent = f1Info.text
+  f1Pill.className = f1Info.tone ? `pill ${f1Info.tone}` : 'pill'
+  f1Pill.title = f1Info.title
 
   const loPill = el('pill-liveoverlay')
   const loInfo = formatLiveOverlayPill(health?.liveOverlay)
@@ -275,6 +270,8 @@ function hydrateConfigForm(cfg) {
   el('cfg-lo-restore').checked = Boolean(cfg.liveOverlay?.restoreMarqueeOnIdle)
   el('cfg-ais-enabled').checked = cfg.asItStands?.enabled !== false
   el('cfg-ais-push-title').checked = Boolean(cfg.asItStands?.pushTitleText)
+  el('cfg-podium-enabled').checked = cfg.podium?.enabled !== false
+  el('cfg-podium-sprint').checked = cfg.podium?.includeSprint !== false
   el('cfg-f1dash-url').value = cfg.f1DashUrl || ''
   el('cfg-lo-url').value = cfg.liveOverlayUrl || ''
   el('cfg-ttf-url').value = cfg.asItStands?.toTheFlagUrl || 'http://127.0.0.1:3100'
@@ -465,6 +462,18 @@ function bindEvents() {
     await pollOnce()
   })
 
+  el('btn-reconnect-all')?.addEventListener('click', async () => {
+    const btn = el('btn-reconnect-all')
+    if (btn) btn.disabled = true
+    try {
+      await postApi('/api/reconnect', { target: 'all' })
+      showToast('Reconnecting all services…')
+      await pollOnce()
+    } finally {
+      if (btn) btn.disabled = false
+    }
+  })
+
   el('btn-ais-clear').addEventListener('click', async () => {
     await postApi('/api/as-it-stands/clear', {})
     showToast('Cleared live state in to-the-flag')
@@ -506,10 +515,16 @@ function bindEvents() {
         titleTextGroup: el('cfg-ais-title-group').value.trim(),
         pushTitleText: el('cfg-ais-push-title').checked,
       },
+      podium: {
+        enabled: el('cfg-podium-enabled').checked,
+        includeSprint: el('cfg-podium-sprint').checked,
+      },
     }
     const res = await postApi('/api/config', patch)
     hydrateConfigForm(res.config)
-    showToast('Settings saved')
+    await postApi('/api/reconnect', { target: 'all' })
+    showToast('Settings saved & reconnecting')
+    await pollOnce()
   })
 }
 

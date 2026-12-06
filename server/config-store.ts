@@ -11,6 +11,7 @@ import {
   DEFAULT_AS_IT_STANDS_CONFIG,
   DEFAULT_DIRECTOR_CONFIG,
   DEFAULT_LIVEOVERLAY_MAPPING,
+  DEFAULT_PODIUM_AUTO_CONFIG,
 } from '../engine/types.ts'
 import type {
   AlertFilterConfig,
@@ -18,6 +19,7 @@ import type {
   DistanceTier,
   F1DirectorConfig,
   LiveOverlayMappingConfig,
+  PodiumAutoConfig,
 } from '../engine/types.ts'
 
 const VALID_TIERS = new Set<DistanceTier>(['full', 'ge50', 'ge25', 'lt25'])
@@ -60,6 +62,7 @@ export function normalizeDirectorConfig(
   const rawFilters = isRecord(input.filters) ? input.filters : {}
   const rawOverlay = isRecord(input.liveOverlay) ? input.liveOverlay : {}
   const rawAsItStands = isRecord(input.asItStands) ? input.asItStands : {}
+  const rawPodium = isRecord(input.podium) ? input.podium : {}
 
   const filters: AlertFilterConfig = {
     fastestLap: boolOr(rawFilters.fastestLap, base.filters.fastestLap ?? DEFAULT_ALERT_FILTER_CONFIG.fastestLap),
@@ -102,6 +105,14 @@ export function normalizeDirectorConfig(
     pushTitleText: boolOr(rawAsItStands.pushTitleText, baseAs.pushTitleText ?? DEFAULT_AS_IT_STANDS_CONFIG.pushTitleText),
   }
 
+  const basePodium = base.podium ?? DEFAULT_PODIUM_AUTO_CONFIG
+  const podium: PodiumAutoConfig = {
+    enabled: boolOr(rawPodium.enabled, basePodium.enabled ?? DEFAULT_PODIUM_AUTO_CONFIG.enabled),
+    includeSprint: boolOr(rawPodium.includeSprint, basePodium.includeSprint ?? DEFAULT_PODIUM_AUTO_CONFIG.includeSprint),
+    openBeforeStartMin: Math.floor(clampNumber(rawPodium.openBeforeStartMin, basePodium.openBeforeStartMin, 1, 60)),
+    topFinishCount: Math.floor(clampNumber(rawPodium.topFinishCount, basePodium.topFinishCount, 3, 20)),
+  }
+
   return {
     f1DashUrl: cleanUrl(input.f1DashUrl, base.f1DashUrl),
     liveOverlayUrl: cleanUrl(input.liveOverlayUrl, base.liveOverlayUrl),
@@ -112,6 +123,7 @@ export function normalizeDirectorConfig(
     filters,
     liveOverlay,
     asItStands,
+    podium,
   }
 }
 
@@ -161,6 +173,7 @@ export class ConfigStore {
       filters: { ...cfg.filters },
       liveOverlay: { ...cfg.liveOverlay },
       asItStands: { ...cfg.asItStands },
+      podium: { ...cfg.podium },
     }
   }
 

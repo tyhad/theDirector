@@ -12,6 +12,11 @@ import { DelayBuffer } from '../engine/delay-buffer.ts'
 import { EventDetector } from '../engine/event-detector.ts'
 import type { EventDetectionResult } from '../engine/event-detector.ts'
 import { applyReplayFrame } from '../engine/merger.ts'
+import {
+  evaluatePodiumLock,
+  evaluatePodiumOpen,
+  evaluatePodiumResolve,
+} from '../engine/podium-lifecycle.ts'
 import type {
   AsItStandsSnapshot,
   DirectorAlert,
@@ -20,6 +25,7 @@ import type {
   F1LiveSnapshot,
   LiveOverlayFlagValue,
   LiveOverlayLightValue,
+  PodiumBridgeStatus,
   ReplayFrameLine,
   TrackFlagState,
 } from '../engine/types.ts'
@@ -28,10 +34,12 @@ import type { AsItStandsBridgeStatus } from './as-it-stands-bridge.ts'
 import { ConfigStore } from './config-store.ts'
 import { LiveOverlayBridge } from './liveoverlay-bridge.ts'
 import type { LiveOverlayBridgeStatus } from './liveoverlay-bridge.ts'
+import { PodiumBridge } from './podium-bridge.ts'
 import { listReplayFixtures, ReplayLoader } from './replay-loader.ts'
 import type { ReplayStatus } from './replay-loader.ts'
 import { F1SseClient } from './sse-client.ts'
 import type { FetchLike, SseClientStatus } from './sse-client.ts'
+import { logDirectorError, logDirectorInfo } from './error-log.ts'
 
 export interface RecentEventRecord {
   id: string
@@ -52,6 +60,7 @@ export interface DirectorHealthSnapshot {
   f1Dash: SseClientStatus
   liveOverlay: LiveOverlayBridgeStatus
   toTheFlag: AsItStandsBridgeStatus
+  podiumAuto: PodiumBridgeStatus
   replay: ReplayStatus
 }
 
@@ -78,10 +87,13 @@ export interface DirectorHubOptions {
   toTheFlagToken?: string
   autoStartSse?: boolean
   tickIntervalMs?: number
+  healthCheckIntervalMs?: number
   now?: () => number
   sseFetchFn?: FetchLike
   bridgeFetchFn?: FetchLike
   bridgeTimeoutMs?: number
+  podiumFetchFn?: FetchLike
+  podiumTimeoutMs?: number
   ttfFetchFn?: FetchLike
   ttfTimeoutMs?: number
 }
@@ -110,6 +122,7 @@ export class DirectorHub {
   private readonly startedAtMs: number
   private readonly autoStartSse: boolean
   private readonly tickIntervalMs: number
+  private readonly healthCheckIntervalMs: number
 
   private readonly delayBuffer: DelayBuffer<Record<string, unknown>>
   private readonly detector: EventDetector
@@ -118,6 +131,7 @@ export class DirectorHub {
   private readonly replayLoader: ReplayLoader
   private readonly bridge: LiveOverlayBridge
   private readonly asItStandsBridge: AsItStandsBridge
+  private readonly podiumBridge: PodiumBridge
 
   private rawState: Record<string, unknown> = {}
   private lastDelayedState: Record<string, unknown> = {}
@@ -128,6 +142,9 @@ export class DirectorHub {
   private recentEvents: RecentEventRecord[] = []
   private rawEventSeq = 0
   private tickTimer: ReturnType<typeof setInterval> | null = null
+  private healthTimer: ReturnType<typeof setInterval> | null = null
+  private lastSessionLogSig = ''
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(options: DirectorHubOptions) {
     this.now = options.now ?? (() => Date.now())
@@ -135,6 +152,9 @@ export class DirectorHub {
     this.fixturesDir = options.fixturesDir ?? resolve(process.cwd(), 'tests/fixtures')
     this.autoStartSse = options.autoStartSse ?? true
     this.tickIntervalMs = Math.max(20, options.tickIntervalMs ?? 100)
+    this.healthCheckIntervalMs = options.healthCheckIntervalMs !== undefined
+      ? Math.max(0, options.healthCheckIntervalMs)
+      : 10_000
 
     this.configStore = new ConfigStore({
       filePath: options.configPath,
@@ -160,15 +180,23 @@ export class DirectorHub {
     this.bridge = new LiveOverlayBridge({
       baseUrl: initialConfig.liveOverlayUrl,
       secret: options.liveOverlaySecret,
-      timeoutMs: options.bridgeTimeoutMs ?? 250,
+      timeoutMs: options.bridgeTimeoutMs ?? 1500,
       fetchFn: options.bridgeFetchFn,
+      now: this.now,
+    })
+
+    this.podiumBridge = new PodiumBridge({
+      baseUrl: initialConfig.liveOverlayUrl,
+      secret: options.liveOverlaySecret,
+      timeoutMs: options.podiumTimeoutMs ?? 1500,
+      fetchFn: options.podiumFetchFn ?? options.bridgeFetchFn,
       now: this.now,
     })
 
     this.asItStandsBridge = new AsItStandsBridge({
       baseUrl: initialConfig.asItStands.toTheFlagUrl,
       writeToken: options.toTheFlagToken,
-      timeoutMs: options.ttfTimeoutMs ?? 400,
+      timeoutMs: options.ttfTimeoutMs ?? 2000,
       fetchFn: options.ttfFetchFn,
       now: this.now,
       onSnapshot: async (snap, cfg) => {
@@ -183,8 +211,9 @@ export class DirectorHub {
           entries.push({ group: cfg.asItStands.titleTextGroup, value: snap.titleText })
         }
         if (entries.length > 0) {
-          await this.bridge.pushTexts(entries, cfg)
+          return await this.bridge.pushTexts(entries, cfg)
         }
+        return true
       },
     })
 
@@ -201,6 +230,7 @@ export class DirectorHub {
       },
       fetchFn: options.sseFetchFn,
       now: this.now,
+      shouldPauseNoDataWatchdog: () => this.isSessionEnded(),
     })
 
     this.replayLoader = new ReplayLoader({
@@ -227,12 +257,46 @@ export class DirectorHub {
         this.tick(this.now())
       }, this.tickIntervalMs)
     }
+    if (this.healthTimer === null && this.healthCheckIntervalMs > 0) {
+      this.healthTimer = setInterval(() => {
+        void this.probeDownstreams().catch((err) => {
+          logDirectorError('hub.healthProbe', err)
+        })
+      }, this.healthCheckIntervalMs)
+    }
+    if (this.heartbeatTimer === null) {
+      this.heartbeatTimer = setInterval(() => {
+        const h = this.getHealth()
+        const sseLastEventAgeSec = h.f1Dash.lastEventAtMs !== null
+          ? Math.round(Math.max(0, this.now() - h.f1Dash.lastEventAtMs) / 1000)
+          : null
+        logDirectorInfo('heartbeat', 'TICK', {
+          uptimeSec: Math.round(h.uptimeMs / 1000),
+          rssMb: Math.round(process.memoryUsage().rss / 1_048_576),
+          sseConnected: h.f1Dash.connected,
+          sseLastEventAgeSec,
+          bufferSize: h.bufferSize,
+          loReachable: h.liveOverlay.reachable,
+          ttfReachable: h.toTheFlag.reachable,
+          podiumSentActions: h.podiumAuto.sentActions,
+        })
+      }, 5 * 60_000)
+      this.heartbeatTimer.unref?.()
+    }
   }
 
   stop(): void {
     if (this.tickTimer !== null) {
       clearInterval(this.tickTimer)
       this.tickTimer = null
+    }
+    if (this.healthTimer !== null) {
+      clearInterval(this.healthTimer)
+      this.healthTimer = null
+    }
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
     }
     this.sseClient.stop()
     this.replayLoader.stop()
@@ -242,6 +306,7 @@ export class DirectorHub {
     this.delayBuffer.setDelaySec(cfg.delaySec)
     this.sseClient.setUrl(cfg.f1DashUrl)
     this.bridge.updateConnection({ baseUrl: cfg.liveOverlayUrl })
+    this.podiumBridge.updateConnection({ baseUrl: cfg.liveOverlayUrl, enabled: cfg.podium.enabled })
     this.asItStandsBridge.updateConnection({ baseUrl: cfg.asItStands.toTheFlagUrl })
   }
 
@@ -321,11 +386,42 @@ export class DirectorHub {
     }
   }
 
+  private isSessionEnded(): boolean {
+    const status = isRecord(this.rawState.SessionStatus) && typeof this.rawState.SessionStatus.Status === 'string'
+      ? this.rawState.SessionStatus.Status.trim().toLowerCase()
+      : ''
+    return status === 'ends' || status === 'finalised'
+  }
+
+  private logSessionChanges(): void {
+    const info = isRecord(this.rawState.SessionInfo) ? this.rawState.SessionInfo : null
+    const status = isRecord(this.rawState.SessionStatus) ? this.rawState.SessionStatus : null
+    const track = isRecord(this.rawState.TrackStatus) ? this.rawState.TrackStatus : null
+    const timing = isRecord(this.rawState.TimingData) ? this.rawState.TimingData : null
+
+    const summary = {
+      sessionKey: info?.Key ?? null,
+      type: typeof info?.Type === 'string' ? info.Type : null,
+      name: typeof info?.Name === 'string' ? info.Name : null,
+      startDate: typeof info?.StartDate === 'string' ? info.StartDate : null,
+      gmtOffset: typeof info?.GmtOffset === 'string' ? info.GmtOffset : null,
+      sessionStatus: typeof status?.Status === 'string' ? status.Status : null,
+      trackStatus: track?.Status !== undefined ? String(track.Status) : null,
+      trackMessage: typeof track?.Message === 'string' ? track.Message : null,
+      withheld: timing?.Withheld === true,
+    }
+    const sig = JSON.stringify(summary)
+    if (sig === this.lastSessionLogSig) return
+    this.lastSessionLogSig = sig
+    logDirectorInfo('session', 'STATE_CHANGE', summary)
+  }
+
   ingestFrame(frame: ReplayFrameLine, receivedAtMs = this.now()): void {
     this.rawState = applyReplayFrame(this.rawState, frame)
     if (frame.event === 'update') {
       this.captureRawSyncMarkers(frame, receivedAtMs)
     }
+    this.logSessionChanges()
     this.delayBuffer.push(this.rawState, receivedAtMs)
   }
 
@@ -355,6 +451,29 @@ export class DirectorHub {
 
       if (cfg.asItStands.enabled && Object.keys(this.lastDelayedState).length > 0) {
         void this.asItStandsBridge.processState(this.lastDelayedState, nowMs, cfg)
+      }
+
+      if (cfg.podium.enabled) {
+        const openPayload = evaluatePodiumOpen(this.rawState, nowMs, cfg.podium)
+        if (openPayload) {
+          void this.podiumBridge.triggerOpen(openPayload, cfg)
+        }
+        const delayedCandidates =
+          dueEntries.length > 0
+            ? dueEntries.map((e) => e.state)
+            : Object.keys(this.lastDelayedState).length > 0
+              ? [this.lastDelayedState]
+              : []
+        for (const st of delayedCandidates) {
+          const lockPayload = evaluatePodiumLock(st, cfg.podium)
+          if (lockPayload) {
+            void this.podiumBridge.triggerLock(lockPayload, cfg)
+          }
+          const resolvePayload = evaluatePodiumResolve(st, cfg.podium)
+          if (resolvePayload) {
+            void this.podiumBridge.triggerResolve(resolvePayload, cfg)
+          }
+        }
       }
 
       const snapshot = this.getSnapshot(nowMs)
@@ -455,12 +574,15 @@ export class DirectorHub {
       this.recentEvents = []
       this.rawState = {}
       this.lastDelayedState = {}
+      this.lastSessionLogSig = ''
       this.asItStandsBridge.resetTracking()
+      this.podiumBridge.resetTracking()
     }
 
     this.ingestFrame({ offsetMs: 0, event, data: payload.data }, effectiveReceivedMs)
     const snapshot = this.tick(nowMs)
     await this.asItStandsBridge.flush()
+    await this.podiumBridge.flush()
     await this.bridge.flush()
     return snapshot
   }
@@ -482,11 +604,13 @@ export class DirectorHub {
       // Isolate replay state from any previous live state
       this.rawState = {}
       this.lastDelayedState = {}
+      this.lastSessionLogSig = ''
       this.delayBuffer.clear()
       this.detector.reset()
       this.alertQueue.clear()
       this.recentEvents = []
       this.bridge.resetTracking()
+      this.podiumBridge.resetTracking()
       this.asItStandsBridge.resetTracking()
       const status = await this.replayLoader.start({
         fixture: params.fixture,
@@ -545,6 +669,7 @@ export class DirectorHub {
       alert: this.alertQueue.snapshot(),
       topicHealth: { ...this.lastDetection.topicHealth },
       asItStands: this.asItStandsBridge.getSnapshot(),
+      podiumAuto: this.podiumBridge.getStatus(),
       updatedAtMs: nowMs,
     }
   }
@@ -560,8 +685,66 @@ export class DirectorHub {
       f1Dash: this.sseClient.getStatus(),
       liveOverlay: this.bridge.getStatus(),
       toTheFlag: this.asItStandsBridge.getStatus(),
+      podiumAuto: this.podiumBridge.getStatus(),
       replay: this.replayLoader.getStatus(),
     }
+  }
+
+  async probeDownstreams(): Promise<{
+    liveOverlay: { reachable: boolean; recovered: boolean }
+    toTheFlag: { reachable: boolean; recovered: boolean }
+  }> {
+    const cfg = this.configStore.get()
+    const [liveOverlay, toTheFlag] = await Promise.all([
+      cfg.liveOverlay.enabled
+        ? this.bridge.checkHealth()
+        : Promise.resolve({ reachable: true, recovered: false }),
+      cfg.asItStands.enabled
+        ? this.asItStandsBridge.checkHealth()
+        : Promise.resolve({ reachable: true, recovered: false }),
+    ])
+
+    if (liveOverlay.recovered) {
+      this.podiumBridge.resetTracking()
+      this.asItStandsBridge.resetTracking()
+      this.tick(this.now())
+      await this.bridge.flush()
+    } else if (toTheFlag.recovered && Object.keys(this.lastDelayedState).length > 0) {
+      await this.refreshAsItStands()
+    }
+
+    return { liveOverlay, toTheFlag }
+  }
+
+  async reconnect(
+    target: 'all' | 'f1Dash' | 'liveOverlay' | 'toTheFlag' = 'all',
+  ): Promise<DirectorHealthSnapshot> {
+    const cfg = this.configStore.get()
+    logDirectorInfo('hub', 'MANUAL_RECONNECT', { target })
+
+    if (target === 'all' || target === 'f1Dash') {
+      this.sseClient.reconnectNow()
+    }
+    if (target === 'all' || target === 'liveOverlay') {
+      this.bridge.resetTracking()
+      this.podiumBridge.resetTracking()
+      await this.bridge.checkHealth()
+      const snapshot = this.getSnapshot(this.now())
+      await this.bridge.apply(snapshot, cfg)
+      if (this.mode === 'auto') {
+        this.tick(this.now())
+        await this.podiumBridge.flush()
+      }
+    }
+    if (target === 'all' || target === 'toTheFlag') {
+      this.asItStandsBridge.resetTracking()
+      await this.asItStandsBridge.checkHealth()
+      if (Object.keys(this.lastDelayedState).length > 0) {
+        await this.refreshAsItStands()
+      }
+    }
+
+    return this.getHealth()
   }
 
   async refreshAsItStands(nowMs = this.now()): Promise<AsItStandsSnapshot | null> {
@@ -579,6 +762,10 @@ export class DirectorHub {
 
   flushBridge(): Promise<void> {
     return this.bridge.flush()
+  }
+
+  flushPodium(): Promise<void> {
+    return this.podiumBridge.flush()
   }
 
   flushAsItStands(): Promise<void> {

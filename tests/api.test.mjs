@@ -359,4 +359,23 @@ describe('server/index & server/director-hub API', () => {
     expect(clearRes.status).toBe(200)
     expect(clearRes.json.cleared).toBe(true)
   })
+
+  test('supports POST /api/reconnect for target=all and validates invalid target', async () => {
+    const { app } = createTestContext()
+
+    const badRes = await reqJson(app, '/api/reconnect', {
+      method: 'POST',
+      body: { target: 'unknown' },
+    })
+    expect(badRes.status).toBe(400)
+
+    const okRes = await reqJson(app, '/api/reconnect', {
+      method: 'POST',
+      body: { target: 'all' },
+    })
+    expect(okRes.status).toBe(200)
+    expect(okRes.json.success).toBe(true)
+    expect(okRes.json.health.liveOverlay.reachable).toBe(true)
+    expect(okRes.json.health.toTheFlag.reachable).toBe(true)
+  })
 })

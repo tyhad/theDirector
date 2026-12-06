@@ -33,5 +33,11 @@
     "wccTextGroup": "LIVE WCC",
     "titleTextGroup": "LIVE TITLE",
     "pushTitleText": false
+  },
+  "podium": {
+    "enabled": true,
+    "includeSprint": true,
+    "openBeforeStartMin": 5,
+    "topFinishCount": 10
   }
 }

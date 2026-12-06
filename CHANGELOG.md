@@ -3,6 +3,27 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.2] - 2026-12-07 (Stability, Connection Recovery, & Auto-Pruning Logging)
+
+### Added
+- Added automatic daily persistent logger in `server/error-log.ts` (`logs/director-YYYY-MM-DD.log`, 14-day auto-prune retention, 2MB/day cap, secret redaction) plus `unhandledRejection`/`uncaughtException` and Elysia `.onError()` guards in `server/index.ts`.
+- Added permanent F1 session-transition (`[session] STATE_CHANGE`) and 5-minute runtime health (`[heartbeat] TICK`) telemetry in `server/director-hub.ts`.
+- Added `POST /api/reconnect` and `DirectorHub.reconnect()` / `probeDownstreams()` (10s background health check + auto-resync on recovery) plus `↻ Reconnect` button and `F1 Dash: Stale` detection (`formatF1DashPill`) in `public/control.html`, `public/control.js`, and `public/f1-live-format.js`.
+- Added `tests/error-log.test.mjs` and expanded `sse-client`, `liveoverlay-bridge`, `as-it-stands-bridge`, `podium-bridge`, `podium-lifecycle`, `api`, and `f1-live-format` tests.
+
+### Fixed
+- Fixed false-green and stuck-red connections across `F1SseClient` (`noDataTimeoutMs` watchdog against keep-alive-only stalls with post-session suppression when `SessionStatus` is `Ends`/`Finalised`, explicit `reader.cancel()`, `10s` max backoff, `reconnectNow()`), `LiveOverlayBridge` (commit edge-cache only after HTTP 2xx, `1500ms` timeout, retry cooldown, `checkHealth()`), `AsItStandsBridge` (`lastKey` committed only after `onSnapshot` push succeeds, error cooldown, `checkHealth()`), and `PodiumBridge` (`sentKeys` committed only after HTTP 2xx with `5s` retry cooldown).
+- Fixed `evaluatePodiumResolve` in `engine/podium-lifecycle.ts` to handle `SessionStatus: 'Ends'` and lapped Top-10 cars (`GapToLeader: '1L'`).
+- Tightened log redaction regex (`api[_-]?key` instead of `key`) and renamed `SessionInfo.Key` log field to `sessionKey` so F1 session IDs remain visible in logs.
+
+## [0.2.1] - 2026-11-29 (Tebak Podium F1 Auto-Lifecycle)
+
+### Added
+- Added pure No-F1TV Tebak Podium lifecycle detector in `engine/podium-lifecycle.ts` (`evaluatePodiumOpen` at H-5m from raw `SessionInfo.StartDate` + `GmtOffset`, `evaluatePodiumLock` from delayed `SessionStatus`, and `evaluatePodiumResolve` on Chequered + Top-10 finish with `TimingData.Withheld` guard).
+- Added edge-triggered `server/podium-bridge.ts` (`PodiumBridge`) pushing `POST /api/podium/{open,lock,resolve}` to `LiveOverlay` with `X-Secret-Token`, `300ms` timeout, and fail-silent offline/401 handling.
+- Wired `PodiumAutoConfig` (`podium`) into `engine/types.ts`, `server/config-store.ts`, `server/director-hub.ts` (`podiumAuto` in `/api/health` and `/api/feed/live`), and Settings toggles (`Enable Auto Tebak Podium`, `Include Sprint Race`) in `public/control.html` & `public/control.js`.
+- Added `tests/podium-lifecycle.test.mjs` and `tests/podium-bridge.test.mjs`.
+
 ## [0.2.0] - 2026-11-29 (Phase L — Live "As It Stands" WDC/WCC)
 
 ### Added
