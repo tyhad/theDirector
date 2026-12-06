@@ -262,4 +262,37 @@ describe('server/liveoverlay-bridge (edge-triggered F1_Portrait_2 driver)', () =
     expect(calls.length).toBe(3)
     expect(calls[2].url).toBe('http://127.0.0.1:3000/api/control-state/texts/LIVE%20WDC/set')
   })
+
+  test('does not poison edge cache on failed POST and detects outage/recovery via checkHealth()', async () => {
+    let offline = true
+    let clockMs = 10_000
+    const bridge = new LiveOverlayBridge({
+      baseUrl: 'http://127.0.0.1:3000',
+      retryCooldownMs: 1000,
+      now: () => clockMs,
+      fetchFn: async () => {
+        if (offline) throw new Error('ECONNREFUSED')
+        return new Response(JSON.stringify({ status: 'ok' }), { status: 200 })
+      },
+    })
+
+    await bridge.apply(makeSnapshot({ liveOverlayFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
+    expect(bridge.getStatus().reachable).toBe(false)
+    expect(bridge.getStatus().lastPushedFlag).toBeNull()
+
+    const okTexts = await bridge.pushTexts([{ group: 'LIVE WDC', value: '1 ANT' }], DEFAULT_DIRECTOR_CONFIG)
+    expect(okTexts).toBe(false)
+
+    // Still failing health probe
+    expect(await bridge.checkHealth()).toEqual({ reachable: false, recovered: false })
+
+    // Server comes back -> checkHealth detects recovery & resets tracking
+    offline = false
+    clockMs += 2000
+    expect(await bridge.checkHealth()).toEqual({ reachable: true, recovered: true })
+
+    await bridge.apply(makeSnapshot({ liveOverlayFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
+    expect(bridge.getStatus().lastPushedFlag).toBe('YELLOW')
+    expect(await bridge.pushTexts([{ group: 'LIVE WDC', value: '1 ANT' }], DEFAULT_DIRECTOR_CONFIG)).toBe(true)
+  })
 })

@@ -18,6 +18,7 @@ import type {
   LiveOverlayLightValue,
 } from '../engine/types.ts'
 import type { FetchLike } from './sse-client.ts'
+import { logDirectorError, logDirectorInfo } from './error-log.ts'
 
 export interface LiveOverlayBridgeStatus {
   enabled: boolean
@@ -35,6 +36,7 @@ export interface LiveOverlayBridgeOptions {
   baseUrl: string
   secret?: string
   timeoutMs?: number
+  retryCooldownMs?: number
   fetchFn?: FetchLike
   now?: () => number
 }
@@ -43,6 +45,7 @@ export class LiveOverlayBridge {
   private baseUrl: string
   private secret: string
   private readonly timeoutMs: number
+  private readonly retryCooldownMs: number
   private readonly fetchFn: FetchLike
   private readonly now: () => number
 
@@ -59,12 +62,20 @@ export class LiveOverlayBridge {
   private marqueeOverridden = false
   private savedMarqueeText = ''
 
+  private nextRetryAtMs = 0
+  private queuedFlag: LiveOverlayFlagValue | null = null
+  private queuedLight: LiveOverlayLightValue | null = null
+  private queuedAlertSeq = 0
+  private queuedAlertIdle = false
+  private queuedTexts = new Map<string, string>()
+
   private dispatchQueue: Promise<void> = Promise.resolve()
 
   constructor(options: LiveOverlayBridgeOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.secret = (options.secret ?? '').trim()
-    this.timeoutMs = Math.max(50, options.timeoutMs ?? 250)
+    this.timeoutMs = Math.max(50, options.timeoutMs ?? 1500)
+    this.retryCooldownMs = Math.max(0, options.retryCooldownMs ?? 3000)
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.now = options.now ?? (() => Date.now())
   }
@@ -85,6 +96,12 @@ export class LiveOverlayBridge {
     this.lastPushedTexts.clear()
     this.marqueeOverridden = false
     this.savedMarqueeText = ''
+    this.nextRetryAtMs = 0
+    this.queuedFlag = null
+    this.queuedLight = null
+    this.queuedAlertSeq = 0
+    this.queuedAlertIdle = false
+    this.queuedTexts.clear()
   }
 
   getStatus(): LiveOverlayBridgeStatus {
@@ -125,10 +142,13 @@ export class LiveOverlayBridge {
     path: string,
     method: 'GET' | 'POST',
     body?: Record<string, unknown>,
+    options: { countPush?: boolean } = {},
   ): Promise<Record<string, unknown> | null> {
     const url = `${this.baseUrl}${path}`
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    const prevError = this.lastError
+    const wasReachable = this.reachable
     try {
       const res = await this.fetchFn(url, {
         method,
@@ -139,12 +159,16 @@ export class LiveOverlayBridge {
       if (!res.ok) {
         this.reachable = res.status < 500 && res.status !== 401 && res.status !== 403 ? true : false
         this.lastError = `LiveOverlay HTTP ${res.status} on ${method} ${path}`
+        if (wasReachable !== this.reachable || prevError !== this.lastError) {
+          logDirectorError('liveoverlay.http', this.lastError, { url })
+        }
         return null
       }
       this.reachable = true
       this.lastSuccessAtMs = this.now()
       this.lastError = null
-      if (method === 'POST') {
+      this.nextRetryAtMs = 0
+      if (method === 'POST' && options.countPush !== false) {
         this.pushCount += 1
       }
       try {
@@ -155,20 +179,37 @@ export class LiveOverlayBridge {
     } catch (err) {
       this.reachable = false
       this.lastError = err instanceof Error ? err.message : String(err)
+      if (wasReachable !== false || prevError !== this.lastError) {
+        logDirectorError('liveoverlay.network', this.lastError, { url })
+      }
       return null
     } finally {
       clearTimeout(timer)
     }
   }
 
-  private async postEventState(group: string, value: string): Promise<void> {
-    const path = `/api/control-state/event-states/${encodeURIComponent(group)}/set`
-    await this.requestJson(path, 'POST', { value })
+  async checkHealth(): Promise<{ reachable: boolean; recovered: boolean }> {
+    const wasUnreachable = this.reachable === false
+    const data = await this.requestJson('/api/health', 'GET', undefined, { countPush: false })
+    if (data !== null) {
+      if (wasUnreachable) {
+        this.resetTracking()
+        logDirectorInfo('liveoverlay', 'RECOVERED', { baseUrl: this.baseUrl })
+        return { reachable: true, recovered: true }
+      }
+      return { reachable: true, recovered: false }
+    }
+    return { reachable: false, recovered: false }
   }
 
-  private async postControlText(group: string, value: string): Promise<void> {
+  private async postEventState(group: string, value: string): Promise<boolean> {
+    const path = `/api/control-state/event-states/${encodeURIComponent(group)}/set`
+    return (await this.requestJson(path, 'POST', { value })) !== null
+  }
+
+  private async postControlText(group: string, value: string): Promise<boolean> {
     const path = `/api/control-state/texts/${encodeURIComponent(group)}/set`
-    await this.requestJson(path, 'POST', { value })
+    return (await this.requestJson(path, 'POST', { value })) !== null
   }
 
   private async readControlText(group: string): Promise<string | null> {
@@ -188,44 +229,90 @@ export class LiveOverlayBridge {
     if (!mapping.enabled) {
       return this.dispatchQueue
     }
+    if (this.reachable === false && this.now() < this.nextRetryAtMs) {
+      return this.dispatchQueue
+    }
 
     const tasks: Array<() => Promise<void>> = []
 
-    if (snapshot.liveOverlayFlag !== this.lastPushedFlag) {
+    if (snapshot.liveOverlayFlag !== this.lastPushedFlag && snapshot.liveOverlayFlag !== this.queuedFlag) {
       const nextFlag = snapshot.liveOverlayFlag
-      this.lastPushedFlag = nextFlag
-      tasks.push(() => this.postEventState(mapping.flagEventGroup, nextFlag))
+      this.queuedFlag = nextFlag
+      tasks.push(async () => {
+        try {
+          const ok = await this.postEventState(mapping.flagEventGroup, nextFlag)
+          if (ok) {
+            this.lastPushedFlag = nextFlag
+          } else {
+            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          }
+        } finally {
+          if (this.queuedFlag === nextFlag) this.queuedFlag = null
+        }
+      })
     }
 
-    if (snapshot.liveOverlayLight !== this.lastPushedLight) {
+    if (snapshot.liveOverlayLight !== this.lastPushedLight && snapshot.liveOverlayLight !== this.queuedLight) {
       const nextLight = snapshot.liveOverlayLight
-      this.lastPushedLight = nextLight
-      tasks.push(() => this.postEventState(mapping.lightEventGroup, nextLight))
+      this.queuedLight = nextLight
+      tasks.push(async () => {
+        try {
+          const ok = await this.postEventState(mapping.lightEventGroup, nextLight)
+          if (ok) {
+            this.lastPushedLight = nextLight
+          } else {
+            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          }
+        } finally {
+          if (this.queuedLight === nextLight) this.queuedLight = null
+        }
+      })
     }
 
     if (
       snapshot.alert.state === 'showing' &&
       snapshot.alert.alert !== null &&
-      snapshot.alert.seq !== this.lastPushedAlertSeq
+      snapshot.alert.seq !== this.lastPushedAlertSeq &&
+      snapshot.alert.seq !== this.queuedAlertSeq
     ) {
       const alertSeq = snapshot.alert.seq
       const marqueeText = snapshot.alert.alert.marqueeText
       const shouldSavePrevious = !this.marqueeOverridden && mapping.restoreMarqueeOnIdle
-      this.lastPushedAlertSeq = alertSeq
-      this.marqueeOverridden = true
+      this.queuedAlertSeq = alertSeq
       tasks.push(async () => {
-        if (shouldSavePrevious) {
-          const existing = await this.readControlText(mapping.marqueeTextGroup)
-          this.savedMarqueeText = existing ?? ''
+        try {
+          if (shouldSavePrevious) {
+            const existing = await this.readControlText(mapping.marqueeTextGroup)
+            this.savedMarqueeText = existing ?? ''
+          }
+          const ok = await this.postControlText(mapping.marqueeTextGroup, marqueeText)
+          if (ok) {
+            this.lastPushedAlertSeq = alertSeq
+            this.marqueeOverridden = true
+          } else {
+            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          }
+        } finally {
+          if (this.queuedAlertSeq === alertSeq) this.queuedAlertSeq = 0
         }
-        await this.postControlText(mapping.marqueeTextGroup, marqueeText)
       })
-    } else if (snapshot.alert.state === 'idle' && this.marqueeOverridden) {
+    } else if (snapshot.alert.state === 'idle' && this.marqueeOverridden && !this.queuedAlertIdle) {
       const shouldRestore = mapping.restoreMarqueeOnIdle
-      this.marqueeOverridden = false
+      this.queuedAlertIdle = true
       tasks.push(async () => {
-        if (shouldRestore) {
-          await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
+        try {
+          if (!shouldRestore) {
+            this.marqueeOverridden = false
+            return
+          }
+          const ok = await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
+          if (ok) {
+            this.marqueeOverridden = false
+          } else {
+            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          }
+        } finally {
+          this.queuedAlertIdle = false
         }
       })
     }
@@ -249,15 +336,17 @@ export class LiveOverlayBridge {
     }
 
     const shouldRestore = this.marqueeOverridden && mapping.restoreMarqueeOnIdle
-    this.lastPushedFlag = 'NONE'
-    this.lastPushedLight = 'OFF'
-    this.marqueeOverridden = false
 
     return this.enqueue(async () => {
-      await this.postEventState(mapping.flagEventGroup, 'NONE')
-      await this.postEventState(mapping.lightEventGroup, 'OFF')
+      const okFlag = await this.postEventState(mapping.flagEventGroup, 'NONE')
+      if (okFlag) this.lastPushedFlag = 'NONE'
+      const okLight = await this.postEventState(mapping.lightEventGroup, 'OFF')
+      if (okLight) this.lastPushedLight = 'OFF'
       if (shouldRestore) {
-        await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
+        const okRestore = await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
+        if (okRestore) this.marqueeOverridden = false
+      } else {
+        this.marqueeOverridden = false
       }
     })
   }
@@ -265,32 +354,49 @@ export class LiveOverlayBridge {
   pushTexts(
     entries: Array<{ group: string; value: string }>,
     config: F1DirectorConfig,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const mapping = config.liveOverlay
     this.enabled = mapping.enabled
     if (!mapping.enabled || entries.length === 0) {
-      return this.dispatchQueue
+      return this.dispatchQueue.then(() => true)
+    }
+    if (this.reachable === false && this.now() < this.nextRetryAtMs) {
+      return this.dispatchQueue.then(() => false)
     }
 
-    const tasks: Array<() => Promise<void>> = []
+    const pending: Array<{ group: string; value: string }> = []
     for (const entry of entries) {
       const group = entry.group.trim()
       if (!group) continue
-      const prev = this.lastPushedTexts.get(group)
-      if (prev === entry.value) continue
-      this.lastPushedTexts.set(group, entry.value)
-      tasks.push(() => this.postControlText(group, entry.value))
+      if (this.lastPushedTexts.get(group) === entry.value) continue
+      if (this.queuedTexts.get(group) === entry.value) continue
+      this.queuedTexts.set(group, entry.value)
+      pending.push({ group, value: entry.value })
     }
 
-    if (tasks.length === 0) {
-      return this.dispatchQueue
+    if (pending.length === 0) {
+      return this.dispatchQueue.then(() => true)
     }
 
-    return this.enqueue(async () => {
-      for (const task of tasks) {
-        await task()
+    let allOk = true
+    const run = this.enqueue(async () => {
+      for (const item of pending) {
+        try {
+          const ok = await this.postControlText(item.group, item.value)
+          if (ok) {
+            this.lastPushedTexts.set(item.group, item.value)
+          } else {
+            allOk = false
+            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          }
+        } finally {
+          if (this.queuedTexts.get(item.group) === item.value) {
+            this.queuedTexts.delete(item.group)
+          }
+        }
       }
     })
+    return run.then(() => allOk)
   }
 
   flush(): Promise<void> {

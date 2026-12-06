@@ -3,6 +3,7 @@ dist/
 .env
 director-config.json
 *.log
+logs/
 *.tmp
 .DS_Store
 Thumbs.db

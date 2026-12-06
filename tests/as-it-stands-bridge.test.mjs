@@ -246,4 +246,34 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
       hub.stop()
     }
   })
+
+  test('does not commit lastKey when onSnapshot fails and supports checkHealth() recovery', async () => {
+    let ttfOk = true
+    let pushOk = false
+    const bridge = new AsItStandsBridge({
+      baseUrl: 'http://127.0.0.1:3100',
+      fetchFn: async (url) => {
+        if (!ttfOk) throw new Error('ECONNREFUSED')
+        if (String(url).endsWith('/api/health')) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 })
+        }
+        return new Response(JSON.stringify(sampleTtfResponse()), { status: 200 })
+      },
+      onSnapshot: () => pushOk,
+    })
+
+    // onSnapshot returns false -> lastKey must NOT be committed, so next forced/cooled call re-pushes
+    await bridge.processState(sampleRaceState(), 10_000, DEFAULT_DIRECTOR_CONFIG)
+    expect(bridge.getStatus().computeCount).toBe(1)
+
+    pushOk = true
+    await bridge.processState(sampleRaceState(), 20_000, DEFAULT_DIRECTOR_CONFIG)
+    expect(bridge.getStatus().computeCount).toBe(2)
+
+    // Simulate outage -> checkHealth detects offline & recovery
+    ttfOk = false
+    expect(await bridge.checkHealth()).toEqual({ reachable: false, recovered: false })
+    ttfOk = true
+    expect(await bridge.checkHealth()).toEqual({ reachable: true, recovered: true })
+  })
 })

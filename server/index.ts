@@ -13,6 +13,7 @@ import type {
   LiveOverlayLightValue,
 } from '../engine/types.ts'
 import { DirectorHub } from './director-hub.ts'
+import { installDirectorErrorHandlers, logDirectorError, logDirectorInfo } from './error-log.ts'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const MIN_WRITE_TOKEN_LENGTH = 16
@@ -62,6 +63,15 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
   }
 
   return new Elysia()
+    .onError(({ code, error, request }) => {
+      if (code !== 'NOT_FOUND' && code !== 'VALIDATION') {
+        logDirectorError('http.error', error, {
+          code,
+          method: request.method,
+          path: new URL(request.url).pathname,
+        })
+      }
+    })
     .get('/', servePublicFile('control.html', 'text/html; charset=utf-8'))
     .get('/control', servePublicFile('control.html', 'text/html; charset=utf-8'))
     .get('/control.html', servePublicFile('control.html', 'text/html; charset=utf-8'))
@@ -231,6 +241,33 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
       return { success: true, cleared, toTheFlag: health.toTheFlag }
     })
     .post(
+      '/api/reconnect',
+      async ({ body, set }) => {
+        const rawTarget = body?.target ?? 'all'
+        if (
+          rawTarget !== 'all' &&
+          rawTarget !== 'f1Dash' &&
+          rawTarget !== 'liveOverlay' &&
+          rawTarget !== 'toTheFlag'
+        ) {
+          set.status = 400
+          return {
+            success: false,
+            message: 'target must be "all", "f1Dash", "liveOverlay", or "toTheFlag"',
+          }
+        }
+        const health = await hub.reconnect(rawTarget)
+        return { success: true, target: rawTarget, health }
+      },
+      {
+        body: t.Optional(
+          t.Object({
+            target: t.Optional(t.String()),
+          }),
+        ),
+      },
+    )
+    .post(
       '/api/dev/inject',
       async ({ body, set }) => {
         if (isProduction && !allowDevInject) {
@@ -275,15 +312,20 @@ async function startServer(): Promise<void> {
     toTheFlagToken: process.env.TTF_WRITE_TOKEN || undefined,
   })
 
+  installDirectorErrorHandlers(() => hub.stop())
+
   await hub.init()
   hub.start()
+  void hub.probeDownstreams().catch(() => {})
 
   const app = createDirectorApp(hub, { writeToken })
   app.listen({ hostname: host, port })
 
   console.log(`theDirector running at http://${host}:${port}`)
+  logDirectorInfo('server', 'SERVER_START', { host, port })
 
   const shutdown = () => {
+    logDirectorInfo('server', 'SERVER_SHUTDOWN')
     hub.stop()
     process.exit(0)
   }
