@@ -33,6 +33,7 @@ function makeSnapshot(overrides = {}) {
     eventBanner: 'OFF',
     eventDetail: null,
     trackMap: 'ON',
+    asItStandsView: 'OFF',
     sessionName: 'Race',
     sessionType: 'Race',
     currentLap: 10,
@@ -82,6 +83,7 @@ describe('server/liveoverlay-bridge (edge-triggered tyhad-watchalong-2027 driver
       'http://127.0.0.1:3000/api/control-state/event-states/SESSION_PHASE/set',
       'http://127.0.0.1:3000/api/control-state/event-states/RACE_FLAG/set',
       'http://127.0.0.1:3000/api/control-state/event-states/TRACK_MAP/set',
+      'http://127.0.0.1:3000/api/control-state/event-states/AS_IT_STANDS/set',
       'http://127.0.0.1:3000/api/control-state/event-states/EVENT_BANNER/set',
     ])
     expect(calls[0].headers['X-Secret-Token']).toBe('super-secret-token')
@@ -90,21 +92,22 @@ describe('server/liveoverlay-bridge (edge-triggered tyhad-watchalong-2027 driver
       { value: 'CLEAR' },
       { value: 'ON' },
       { value: 'OFF' },
+      { value: 'OFF' },
     ])
 
     // Edge-triggered: identical snapshots send ZERO extra requests
     await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
     await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
-    expect(calls.length).toBe(4)
+    expect(calls.length).toBe(5)
 
     // Transition to SC sends only RACE_FLAG
     await bridge.apply(
       makeSnapshot({ trackFlag: 'sc', raceFlag: 'SC' }),
       DEFAULT_DIRECTOR_CONFIG,
     )
-    expect(calls.length).toBe(5)
-    expect(calls[4].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/RACE_FLAG/set')
-    expect(calls[4].body).toEqual({ value: 'SC' })
+    expect(calls.length).toBe(6)
+    expect(calls[5].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/RACE_FLAG/set')
+    expect(calls[5].body).toEqual({ value: 'SC' })
   })
 
   test('always POSTs EVENT_DETAIL BEFORE activating EVENT_BANNER and resets to OFF on idle', async () => {

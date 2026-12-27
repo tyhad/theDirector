@@ -88,6 +88,8 @@ export type ActiveEventBannerValue = Exclude<EventBannerValue, 'OFF'>
 
 export type TrackMapValue = 'ON' | 'OFF'
 
+export type AsItStandsViewValue = 'OFF' | 'WDC' | 'WCC'
+
 export interface WatchalongOverlayTexts {
   gpTitle: string | null
   circuit: string | null
@@ -178,6 +180,7 @@ export interface LiveOverlayMappingConfig {
   raceFlagGroup: string
   eventBannerGroup: string
   trackMapGroup: string
+  asItStandsGroup: string
   eventDetailTextGroup: string
   gpTitleTextGroup: string
   circuitTextGroup: string
@@ -207,6 +210,7 @@ export const DEFAULT_LIVEOVERLAY_MAPPING: LiveOverlayMappingConfig = {
   raceFlagGroup: 'RACE_FLAG',
   eventBannerGroup: 'EVENT_BANNER',
   trackMapGroup: 'TRACK_MAP',
+  asItStandsGroup: 'AS_IT_STANDS',
   eventDetailTextGroup: 'EVENT_DETAIL',
   gpTitleTextGroup: 'GP_TITLE',
   circuitTextGroup: 'CIRCUIT',
@@ -237,20 +241,22 @@ export interface AsItStandsConfig {
   minIntervalMs: number
   wdcTextGroup: string
   wccTextGroup: string
-  titleTextGroup: string
+  wdcTitleTextGroup: string
+  wccTitleTextGroup: string
   pushTitleText: boolean
 }
 
 export const DEFAULT_AS_IT_STANDS_CONFIG: AsItStandsConfig = {
-  enabled: false,
+  enabled: true,
   toTheFlagUrl: 'http://127.0.0.1:3100',
   tier: 'full',
   maxRows: 10,
   minIntervalMs: 5000,
-  wdcTextGroup: 'LIVE WDC',
-  wccTextGroup: 'LIVE WCC',
-  titleTextGroup: 'LIVE TITLE',
-  pushTitleText: false,
+  wdcTextGroup: 'STANDINGS_WDC_ROWS',
+  wccTextGroup: 'STANDINGS_WCC_ROWS',
+  wdcTitleTextGroup: 'STANDINGS_WDC_TITLE',
+  wccTitleTextGroup: 'STANDINGS_WCC_TITLE',
+  pushTitleText: true,
 }
 
 export interface AsItStandsWdcRow {
@@ -312,6 +318,8 @@ export interface AsItStandsSnapshot {
   sessionName: string | null
   wdcText: string
   wccText: string
+  wdcTitleText: string
+  wccTitleText: string
   titleText: string
   titleSummary: AsItStandsTitleSummary | null
   wdcTop: AsItStandsWdcRow[]
@@ -383,6 +391,7 @@ export interface F1LiveSnapshot {
   eventBanner: EventBannerValue
   eventDetail: string | null
   trackMap: TrackMapValue
+  asItStandsView: AsItStandsViewValue
   sessionName: string | null
   sessionType: string | null
   qualifyingPart: string | null

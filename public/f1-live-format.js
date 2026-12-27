@@ -231,7 +231,7 @@ export function formatToTheFlagPill(toTheFlag) {
     return { text: 'to-the-flag: Standby', tone: '', title: '' }
   }
   if (toTheFlag.enabled === false) {
-    return { text: 'to-the-flag: Hold', tone: '', title: 'As It Stands is disabled (early season)' }
+    return { text: 'to-the-flag: Disabled', tone: '', title: '' }
   }
   if (toTheFlag.withheld === true) {
     return {
@@ -264,7 +264,7 @@ export function formatToTheFlagPill(toTheFlag) {
 
 export function formatAsItStandsStatus(snap) {
   if (!snap || typeof snap !== 'object') {
-    return 'Hold · Waiting for to-the-flag'
+    return 'Standby · Waiting for to-the-flag'
   }
   if (snap.withheld) {
     return 'Timing Withheld · Last standings frozen'

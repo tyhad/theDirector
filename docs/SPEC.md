@@ -22,8 +22,9 @@ theDirector (Bun + ElysiaJS, http://127.0.0.1:3200)
           │
           ▼
 LiveOverlay (`http://127.0.0.1:3000`, collection `tyhad-watchalong-2027`)
-   ├── Event States (4): `SESSION_PHASE`, `RACE_FLAG`, `EVENT_BANNER`, `TRACK_MAP`
+   ├── Event States (5): `SESSION_PHASE`, `RACE_FLAG`, `EVENT_BANNER`, `TRACK_MAP`, `AS_IT_STANDS`
    ├── Auto Texts (12): 6 Race Control Bar, 5 Track & Weather, `EVENT_DETAIL`
+   ├── Standings Texts (4): `STANDINGS_WDC_ROWS`, `STANDINGS_WCC_ROWS`, `STANDINGS_WDC_TITLE`, `STANDINGS_WCC_TITLE`
    └── Opt-in Countdown (1): `PRERACE_TITLE` (only when `autoPreraceCountdown: true` & `PRE-RACE`)
 ```
 

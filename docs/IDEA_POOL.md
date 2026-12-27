@@ -15,14 +15,11 @@ Ideas parked here intentionally so `theDirector` stays lean, fast, and focused o
    - `16:9` Red Flag Talk (`404×568 @ 540,310`): Race Control Log / incident summary / tyre notes.
    - `9:16` All Phases (`952×420 @ 64,976`): Compact Starting Grid / Top 10 / Tebak Podium winners / countdown.
 
-4. **Re-enable "As It Stands" (`to-the-flag`) Mid-Season**
-   - Code is implemented and intact (`server/as-it-stands-bridge.ts`), currently held with `enabled: false` for early season until a LiveOverlay standings slot is created.
-
-5. **Phase D5 — `stream-helmet-filter` 3D AR Bridge**
+4. **Phase D5 — `stream-helmet-filter` 3D AR Bridge**
    - Loopback HTTP server (`127.0.0.1:3210`) in `stream-helmet-filter` (`feat/remote-trigger` branch) to auto-trigger 3D FIA props with priority `Manual ('H') > Hand Gesture > Auto-Director`.
 
-6. **Phase D6 — 2-Hour Race Stress & Soak Suite**
+5. **Phase D6 — 2-Hour Race Stress & Soak Suite**
    - Virtual 2-hour race stress test (`bun run test:stress`) simulating heavy `TimingData` deltas, lap-1 RC bursts, delay shifts, and SSE disconnects.
 
-7. **FIA Broadcast Audio Chime**
+6. **FIA Broadcast Audio Chime**
    - Local `.mp3` chime played cleanly on `RED_FLAG`, `SAFETY_CAR`, or `PENALTY` alerts (no CDN).

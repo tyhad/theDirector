@@ -272,12 +272,13 @@ describe('server/index & server/director-hub API', () => {
     // SC is reflected in RACE_FLAG and does NOT occupy EVENT_BANNER
     expect(scRes.json.snapshot.eventBanner).toBe('OFF')
 
-    // Manual SESSION_PHASE, TRACK_MAP, and EVENT_BANNER keep mode='auto'
+    // Manual SESSION_PHASE, TRACK_MAP, AS_IT_STANDS, and EVENT_BANNER keep mode='auto'
     const phaseRes = await reqJson(app, '/api/override', {
       method: 'POST',
       body: {
         sessionPhase: 'PRE-RACE',
         trackMap: 'OFF',
+        asItStandsView: 'WDC',
         triggerBanner: { banner: 'PIT WINDOW', detail: 'LAP 18–24 · MED→HARD' },
       },
     })
@@ -285,6 +286,7 @@ describe('server/index & server/director-hub API', () => {
     expect(phaseRes.json.snapshot.mode).toBe('auto')
     expect(phaseRes.json.snapshot.sessionPhase).toBe('PRE-RACE')
     expect(phaseRes.json.snapshot.trackMap).toBe('OFF')
+    expect(phaseRes.json.snapshot.asItStandsView).toBe('WDC')
     expect(phaseRes.json.snapshot.eventBanner).toBe('PIT WINDOW')
     expect(phaseRes.json.snapshot.eventDetail).toBe('LAP 18–24 · MED→HARD')
 
@@ -405,7 +407,7 @@ describe('server/index & server/director-hub API', () => {
     })
     expect(refreshRes.status).toBe(200)
     expect(refreshRes.json.success).toBe(true)
-    expect(refreshRes.json.asItStands.wdcText).toBe(' 1  ANT  320')
+    expect(refreshRes.json.asItStands.wdcText).toBe(' 1  ANT  320  320   +0')
     expect(refreshRes.json.toTheFlag.reachable).toBe(true)
 
     const health = await reqJson(app, '/api/health')

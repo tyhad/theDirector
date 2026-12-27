@@ -20,6 +20,7 @@ import {
 import type {
   ActiveEventBannerValue,
   AsItStandsSnapshot,
+  AsItStandsViewValue,
   DirectorAlert,
   DirectorMode,
   EventBannerValue,
@@ -72,6 +73,7 @@ export interface OverrideCommand {
   forcedFlag?: RaceFlagValue
   sessionPhase?: SessionPhaseValue
   trackMap?: TrackMapValue
+  asItStandsView?: AsItStandsViewValue
   triggerBanner?: {
     banner: ActiveEventBannerValue
     detail: string
@@ -147,6 +149,7 @@ export class DirectorHub {
   private forcedFlag: RaceFlagValue = 'CLEAR'
   private sessionPhase: SessionPhaseValue = 'LIVE'
   private trackMap: TrackMapValue = 'ON'
+  private asItStandsView: AsItStandsViewValue = 'OFF'
   private manualBannerSeq = 0
   private recentEvents: RecentEventRecord[] = []
   private rawEventSeq = 0
@@ -217,8 +220,13 @@ export class DirectorHub {
         if (snap.wccText) {
           entries.push({ group: cfg.asItStands.wccTextGroup, value: snap.wccText })
         }
-        if (cfg.asItStands.pushTitleText && snap.titleText) {
-          entries.push({ group: cfg.asItStands.titleTextGroup, value: snap.titleText })
+        if (cfg.asItStands.pushTitleText) {
+          if (snap.wdcTitleText) {
+            entries.push({ group: cfg.asItStands.wdcTitleTextGroup, value: snap.wdcTitleText })
+          }
+          if (snap.wccTitleText) {
+            entries.push({ group: cfg.asItStands.wccTitleTextGroup, value: snap.wccTitleText })
+          }
         }
         if (entries.length > 0) {
           return await this.bridge.pushTexts(entries, cfg)
@@ -578,6 +586,10 @@ export class DirectorHub {
       this.trackMap = cmd.trackMap
     }
 
+    if (cmd.asItStandsView !== undefined) {
+      this.asItStandsView = cmd.asItStandsView
+    }
+
     if (cmd.dismissBanner) {
       this.alertQueue.clear()
     }
@@ -616,6 +628,7 @@ export class DirectorHub {
     const hasExplicitControl =
       cmd.sessionPhase !== undefined ||
       cmd.trackMap !== undefined ||
+      cmd.asItStandsView !== undefined ||
       cmd.triggerBanner !== undefined ||
       cmd.dismissBanner === true ||
       cmd.forcedFlag !== undefined
@@ -743,6 +756,7 @@ export class DirectorHub {
       eventBanner: activeBanner as EventBannerValue,
       eventDetail: activeBannerDetail,
       trackMap: this.trackMap,
+      asItStandsView: this.asItStandsView,
       sessionName: this.lastDetection.sessionName,
       sessionType: this.lastDetection.sessionType,
       qualifyingPart: this.lastDetection.qualifyingPart,

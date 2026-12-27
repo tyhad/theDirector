@@ -9,6 +9,7 @@ import { Elysia, t } from 'elysia'
 import { resolve } from 'node:path'
 import type {
   ActiveEventBannerValue,
+  AsItStandsViewValue,
   DirectorMode,
   RaceFlagValue,
   SessionPhaseValue,
@@ -43,6 +44,7 @@ const VALID_BANNERS = new Set<ActiveEventBannerValue>([
   'WEATHER',
 ])
 const VALID_TRACK_MAP = new Set<TrackMapValue>(['ON', 'OFF'])
+const VALID_AS_IT_STANDS_VIEWS = new Set<AsItStandsViewValue>(['OFF', 'WDC', 'WCC'])
 
 export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase())
@@ -121,6 +123,7 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
         eventBanner: snap.eventBanner,
         eventDetail: snap.eventDetail,
         trackMap: snap.trackMap,
+        asItStandsView: snap.asItStandsView,
         qualifyingPart: snap.qualifyingPart,
         currentLap: snap.currentLap,
         totalLaps: snap.totalLaps,
@@ -195,6 +198,13 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
           return { success: false, message: `Invalid trackMap "${body.trackMap}"` }
         }
         if (
+          body.asItStandsView !== undefined &&
+          !VALID_AS_IT_STANDS_VIEWS.has(body.asItStandsView as AsItStandsViewValue)
+        ) {
+          set.status = 400
+          return { success: false, message: `Invalid asItStandsView "${body.asItStandsView}"` }
+        }
+        if (
           body.triggerBanner !== undefined &&
           !VALID_BANNERS.has(body.triggerBanner.banner as ActiveEventBannerValue)
         ) {
@@ -210,6 +220,7 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
           forcedFlag: body.forcedFlag as RaceFlagValue | undefined,
           sessionPhase: body.sessionPhase as SessionPhaseValue | undefined,
           trackMap: body.trackMap as TrackMapValue | undefined,
+          asItStandsView: body.asItStandsView as AsItStandsViewValue | undefined,
           triggerBanner: body.triggerBanner
             ? {
                 banner: body.triggerBanner.banner as ActiveEventBannerValue,
@@ -227,6 +238,7 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
           forcedFlag: t.Optional(t.String()),
           sessionPhase: t.Optional(t.String()),
           trackMap: t.Optional(t.String()),
+          asItStandsView: t.Optional(t.String()),
           triggerBanner: t.Optional(
             t.Object({
               banner: t.String(),

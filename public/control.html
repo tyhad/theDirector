@@ -17,7 +17,7 @@
         <span id="pill-mode" class="pill accent">AUTO</span>
         <span id="pill-f1dash" class="pill">F1 Dash: Offline</span>
         <span id="pill-liveoverlay" class="pill">LiveOverlay: Standby</span>
-        <span id="pill-totheflag" class="pill">to-the-flag: Hold</span>
+        <span id="pill-totheflag" class="pill">to-the-flag: Standby</span>
         <button id="btn-reconnect-all" type="button" class="btn sm" title="Reconnect F1 Dash, LiveOverlay, &amp; to-the-flag">↻ Reconnect</button>
       </div>
     </header>
@@ -39,6 +39,7 @@
             <div class="status-pills">
               <span id="phase-pill" class="pill green">LIVE</span>
               <span id="trackmap-pill" class="pill accent">MAP ON</span>
+              <span id="ais-view-pill" class="pill accent" hidden>WDC</span>
               <span id="lap-pill" class="pill tabular">Standby</span>
               <span id="fastest-pill" class="pill purple" hidden>Fastest: —</span>
             </div>
@@ -79,6 +80,10 @@
             <span class="muted" style="align-self: center;">TRACK_MAP:</span>
             <button type="button" class="btn sm" data-trackmap="ON">ON</button>
             <button type="button" class="btn sm" data-trackmap="OFF">OFF</button>
+            <span class="muted" style="align-self: center; margin-left: 8px;">AS_IT_STANDS:</span>
+            <button type="button" class="btn sm" data-aisview="OFF">OFF</button>
+            <button type="button" class="btn sm" data-aisview="WDC">WDC</button>
+            <button type="button" class="btn sm" data-aisview="WCC">WCC</button>
           </div>
         </article>
 
@@ -190,7 +195,7 @@
                 <label class="toggle-item"><input id="cfg-auto-phase" type="checkbox" /> Auto Session Phase</label>
                 <label class="toggle-item"><input id="cfg-auto-countdown" type="checkbox" /> Auto PRERACE_TITLE</label>
                 <label class="toggle-item"><input id="cfg-ais-enabled" type="checkbox" /> Enable As It Stands</label>
-                <label class="toggle-item"><input id="cfg-ais-push-title" type="checkbox" /> Push LIVE TITLE</label>
+                <label class="toggle-item"><input id="cfg-ais-push-title" type="checkbox" /> Push Standings Titles</label>
                 <label class="toggle-item"><input id="cfg-podium-enabled" type="checkbox" /> Enable Auto Tebak Podium</label>
                 <label class="toggle-item"><input id="cfg-podium-sprint" type="checkbox" /> Include Sprint Race</label>
               </div>
@@ -249,6 +254,10 @@
                   <input id="cfg-trackmap-group" type="text" />
                 </div>
                 <div class="field">
+                  <label for="cfg-ais-group">AS_IT_STANDS Group</label>
+                  <input id="cfg-ais-group" type="text" />
+                </div>
+                <div class="field">
                   <label for="cfg-detail-group">EVENT_DETAIL Text Group</label>
                   <input id="cfg-detail-group" type="text" />
                 </div>
@@ -261,16 +270,20 @@
                   <input id="cfg-ais-max-rows" type="number" min="1" max="22" step="1" />
                 </div>
                 <div class="field">
-                  <label for="cfg-ais-wdc-group">LIVE WDC Text Group</label>
+                  <label for="cfg-ais-wdc-group">WDC Rows Text Group</label>
                   <input id="cfg-ais-wdc-group" type="text" />
                 </div>
                 <div class="field">
-                  <label for="cfg-ais-wcc-group">LIVE WCC Text Group</label>
+                  <label for="cfg-ais-wcc-group">WCC Rows Text Group</label>
                   <input id="cfg-ais-wcc-group" type="text" />
                 </div>
                 <div class="field">
-                  <label for="cfg-ais-title-group">LIVE TITLE Text Group</label>
-                  <input id="cfg-ais-title-group" type="text" />
+                  <label for="cfg-ais-wdc-title-group">WDC Title Text Group</label>
+                  <input id="cfg-ais-wdc-title-group" type="text" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ais-wcc-title-group">WCC Title Text Group</label>
+                  <input id="cfg-ais-wcc-title-group" type="text" />
                 </div>
               </div>
 
@@ -287,12 +300,12 @@
         </article>
 
         <article class="panel">
-          <details>
-            <summary>Live Championship ("As It Stands" — Hold) ▾</summary>
+          <details open>
+            <summary>Live Championship ("As It Stands") ▾</summary>
             <div class="col-stack" style="margin-top: 12px;">
               <div class="panel-head">
-                <span class="muted">Disabled by default for early season</span>
-                <span id="ais-status" class="muted tabular">Hold · Waiting for to-the-flag</span>
+                <span class="muted">Feeds STANDINGS_WDC/WCC_ROWS &amp; TITLES</span>
+                <span id="ais-status" class="muted tabular">Standby · Waiting for to-the-flag</span>
               </div>
 
               <div class="standings-controls">

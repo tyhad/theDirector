@@ -135,12 +135,14 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     expect(calls[0].url).toBe('http://127.0.0.1:3100/api/live/state')
     expect(calls[0].headers['Authorization']).toBe('Bearer ttf-secret-2026')
     expect(calls[0].body.fixed).toEqual({ ANT: 1, NOR: 2 })
-    expect(s1.wdcText).toContain(' 1  ANT  345 (+25)  —')
-    expect(s1.wdcText).toContain(' 2  NOR  316 (+18) ▲1')
-    expect(s1.wccText).toBe(' 1  MER  581 (+33)  —')
+    expect(s1.wdcText).toContain(' 1  ANT  320  345  +25')
+    expect(s1.wdcText).toContain(' 2  NOR  298  316  +18')
+    expect(s1.wccText).toBe(' 1  MER  548  581  +33')
+    expect(s1.wdcTitleText).toBe('LIVE AS IT STANDS · LAP 35 / 57')
+    expect(s1.wccTitleText).toBe('CONSTRUCTORS CHAMPIONSHIP · LIVE')
     expect(snapshots.length).toBe(1)
 
-    // Identical order after 10s -> deduplicated (0 extra calls)
+    // Identical order + lap after 10s -> deduplicated (0 extra calls)
     await bridge.processState(sampleRaceState(), 20_000, ENABLED_CONFIG)
     expect(calls.length).toBe(1)
 
@@ -161,7 +163,7 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     )
     expect(calls.length).toBe(2)
     expect(frozen.withheld).toBe(true)
-    expect(frozen.wdcText).toContain(' 1  ANT  345 (+25)  —')
+    expect(frozen.wdcText).toContain(' 1  ANT  320  345  +25')
     expect(bridge.getStatus().withheld).toBe(true)
 
     // clearRemote sends DELETE and clears snapshot
@@ -241,15 +243,17 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
       await hub.flushBridge()
 
       expect(ttfCalls.length).toBe(1)
-      const textPushes = loCalls.filter((c) => c.url.includes('/api/control-state/texts/LIVE%20'))
+      const textPushes = loCalls.filter((c) => c.url.includes('/api/control-state/texts/STANDINGS_'))
       expect(textPushes.map((c) => c.url)).toEqual([
-        'http://127.0.0.1:3000/api/control-state/texts/LIVE%20WDC/set',
-        'http://127.0.0.1:3000/api/control-state/texts/LIVE%20WCC/set',
-        'http://127.0.0.1:3000/api/control-state/texts/LIVE%20TITLE/set',
+        'http://127.0.0.1:3000/api/control-state/texts/STANDINGS_WDC_ROWS/set',
+        'http://127.0.0.1:3000/api/control-state/texts/STANDINGS_WCC_ROWS/set',
+        'http://127.0.0.1:3000/api/control-state/texts/STANDINGS_WDC_TITLE/set',
+        'http://127.0.0.1:3000/api/control-state/texts/STANDINGS_WCC_TITLE/set',
       ])
-      expect(textPushes[0].body.value).toContain(' 1  ANT  345 (+25)  —')
-      expect(textPushes[1].body.value).toBe(' 1  MER  581 (+33)  —')
-      expect(textPushes[2].body.value).toBe('AS IT STANDS · ANT +29 over NOR · Needs 71 pts')
+      expect(textPushes[0].body.value).toContain(' 1  ANT  320  345  +25')
+      expect(textPushes[1].body.value).toBe(' 1  MER  548  581  +33')
+      expect(textPushes[2].body.value).toBe('LIVE AS IT STANDS · LAP 35 / 57')
+      expect(textPushes[3].body.value).toBe('CONSTRUCTORS CHAMPIONSHIP · LIVE')
     } finally {
       hub.stop()
     }

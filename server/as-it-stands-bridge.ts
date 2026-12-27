@@ -17,6 +17,8 @@ import {
   formatLiveTitleText,
   formatLiveWccText,
   formatLiveWdcText,
+  formatStandingsWccTitle,
+  formatStandingsWdcTitle,
 } from '../engine/live-order.ts'
 import type {
   AsItStandsSnapshot,
@@ -163,7 +165,7 @@ export class AsItStandsBridge {
     }
     this.withheld = false
 
-    const key = `${order.orderHash}|${asCfg.tier}|${asCfg.maxRows}`
+    const key = `${order.orderHash}|${asCfg.tier}|${asCfg.maxRows}|${order.lap ?? ''}`
     const force = options.force === true
 
     if (!force) {
@@ -220,8 +222,12 @@ export class AsItStandsBridge {
         const provisional = Boolean(data.provisional)
         const maxRows = asCfg.maxRows
 
+        const lap = typeof data.lap === 'number' ? data.lap : order.lap
+        const totalLaps = typeof data.totalLaps === 'number' ? data.totalLaps : order.totalLaps
         const wdcText = formatLiveWdcText(wdc, { maxRows, liveApplied })
         const wccText = formatLiveWccText(wcc, { maxRows, liveApplied })
+        const wdcTitleText = formatStandingsWdcTitle({ liveApplied, provisional, lap, totalLaps })
+        const wccTitleText = formatStandingsWccTitle({ liveApplied, provisional, lap, totalLaps })
         const titleText = formatLiveTitleText(titleSummary, { liveApplied, provisional })
 
         const nextSnapshot: AsItStandsSnapshot = {
@@ -236,12 +242,14 @@ export class AsItStandsBridge {
           liveApplied,
           provisional,
           withheld: false,
-          lap: typeof data.lap === 'number' ? data.lap : order.lap,
-          totalLaps: typeof data.totalLaps === 'number' ? data.totalLaps : order.totalLaps,
+          lap,
+          totalLaps,
           sessionName:
             typeof data.sessionName === 'string' ? data.sessionName : order.sessionName,
           wdcText,
           wccText,
+          wdcTitleText,
+          wccTitleText,
           titleText,
           titleSummary,
           wdcTop: wdc.slice(0, maxRows),

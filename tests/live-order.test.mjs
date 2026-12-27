@@ -8,6 +8,8 @@ import {
   formatLiveTitleText,
   formatLiveWccText,
   formatLiveWdcText,
+  formatStandingsWccTitle,
+  formatStandingsWdcTitle,
 } from '../engine/live-order.ts'
 import { applyReplayFrame } from '../engine/merger.ts'
 
@@ -130,18 +132,18 @@ describe('engine/live-order (pure scoring extractor & aligned Top-10 formatter)'
 
     const liveText = formatLiveWdcText(wdcRows, { maxRows: 10, liveApplied: true })
     expect(liveText.split('\n')).toEqual([
-      ' 1  ANT  345 (+25)  —',
-      ' 2  NOR  316 (+18) ▲1',
-      ' 3  VER  309 (+15) ▼1',
-      '10  ALO   42 ( +1)  —',
+      ' 1  ANT  320  345  +25',
+      ' 2  NOR  298  316  +18',
+      ' 3  VER  294  309  +15',
+      '10  ALO   41   42   +1',
     ])
 
     const baselineText = formatLiveWdcText(wdcRows, { maxRows: 10, liveApplied: false })
     expect(baselineText.split('\n')).toEqual([
-      ' 1  ANT  345',
-      ' 2  NOR  316',
-      ' 3  VER  309',
-      '10  ALO   42',
+      ' 1  ANT  320  320   +0',
+      ' 2  NOR  298  298   +0',
+      ' 3  VER  294  294   +0',
+      '10  ALO   41   41   +0',
     ])
 
     const wccRows = [
@@ -149,9 +151,17 @@ describe('engine/live-order (pure scoring extractor & aligned Top-10 formatter)'
       { rank: 2, baseRank: 3, deltaRank: 1, team: 'mclaren', name: 'McLaren', points: 512, basePoints: 487, deltaPoints: 25, status: 'alive', gapToLeader: 69, pointsToClinch: null },
     ]
     expect(formatLiveWccText(wccRows, { maxRows: 10, liveApplied: true }).split('\n')).toEqual([
-      ' 1  MER  581 (+33)  —',
-      ' 2  MCL  512 (+25) ▲1',
+      ' 1  MER  548  581  +33',
+      ' 2  MCL  487  512  +25',
     ])
+    expect(formatStandingsWdcTitle({ liveApplied: true, lap: 12, totalLaps: 72 })).toBe(
+      'LIVE AS IT STANDS · LAP 12 / 72',
+    )
+    expect(formatStandingsWdcTitle({ liveApplied: false })).toBe('DRIVERS CHAMPIONSHIP · BASELINE')
+    expect(formatStandingsWccTitle({ liveApplied: true })).toBe('CONSTRUCTORS CHAMPIONSHIP · LIVE')
+    expect(formatStandingsWccTitle({ liveApplied: true, provisional: true })).toBe(
+      'CONSTRUCTORS CHAMPIONSHIP · PROVISIONAL',
+    )
     expect(abbreviateTeam('red_bull', 'Red Bull Racing')).toBe('RBR')
     expect(abbreviateTeam('audi', 'Audi')).toBe('AUD')
     expect(abbreviateTeam('cadillac', 'Cadillac')).toBe('CAD')

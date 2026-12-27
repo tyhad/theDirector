@@ -8,7 +8,7 @@ Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that inge
   - 12 Auto-fed Data Texts: 6 Race Control Bar (`GP_TITLE`, `CIRCUIT`, `SESSION_NAME`, `LAP_COUNTER`, `GP_SESSION_9X16`, `LAP_META_9X16`), 5 Track & Weather (`TRACK_TEMP`, `AIR_TEMP`, `WIND_HUMID` m/s→KPH, `RAIN_RISK` `DRY // CLEAR` / `WET // RAIN`, `DRS_ZONES`), and `EVENT_DETAIL`, plus opt-in `PRERACE_TITLE` countdown.
   - 14 Editorial Phase Cards & `CHAT RADIO` remain 100% untouched in LiveOverlay.
 - **Tebak Podium F1 & Reliability** *(complete)*: Pure No-F1TV auto-lifecycle (`open` → `lock` → `resolve`), 10s downstream health probes + auto-resync, 1-click **`↻ Reconnect`** (`POST /api/reconnect`), `F1 Dash: Stale` detection, and auto-pruning daily logs (`logs/director-YYYY-MM-DD.log`, 14-day retention, 2MB/day cap).
-- **Live "As It Stands" (`to-the-flag`)** *(hold)*: Code intact, default `enabled: false` for early season (enable anytime inside Settings / collapsed drawer).
+- **Live "As It Stands" (`to-the-flag`)** *(active)*: Feeds Spoiler-Shield-delayed running order into `to-the-flag` (`:3100`) and pushes 5-column aligned Top-10 rows + headers to `STANDINGS_WDC_ROWS`, `STANDINGS_WCC_ROWS`, `STANDINGS_WDC_TITLE`, `STANDINGS_WCC_TITLE` with `AS_IT_STANDS` (`OFF` / `WDC` / `WCC`) control in the panel.
 - **Phases D0–D3** *(complete)*: Repo foundation, pure engine (`merger`, `delay-buffer`, `event-detector`, `alert-queue`, `watchalong-2027`), Elysia API (`:3200`), offline replay loader, and mobile-friendly Control Panel (`/`).
 
 ---
@@ -17,7 +17,7 @@ Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that inge
 
 1. **Start `F1 Dash`** (`realtime` on `http://127.0.0.1:4000`, no F1TV login needed).
 2. **Start `LiveOverlay`** (`http://127.0.0.1:3000`, collection `tyhad-watchalong-2027` loaded in OBS).
-3. *(Optional, currently on hold)* **Start `to-the-flag`** (`http://127.0.0.1:3100`; enable `As It Stands` in Settings when ready — see [`docs/PHASE_L.md`](./docs/PHASE_L.md)).
+3. *(For Live WDC/WCC)* **Start `to-the-flag`** (`http://127.0.0.1:3100`; see [`docs/PHASE_L.md`](./docs/PHASE_L.md)).
 4. **Start `theDirector`**:
    ```powershell
    bun run start

@@ -25,6 +25,7 @@
     "raceFlagGroup": "RACE_FLAG",
     "eventBannerGroup": "EVENT_BANNER",
     "trackMapGroup": "TRACK_MAP",
+    "asItStandsGroup": "AS_IT_STANDS",
     "eventDetailTextGroup": "EVENT_DETAIL",
     "gpTitleTextGroup": "GP_TITLE",
     "circuitTextGroup": "CIRCUIT",
@@ -43,15 +44,16 @@
     "drsZonesOverride": ""
   },
   "asItStands": {
-    "enabled": false,
+    "enabled": true,
     "toTheFlagUrl": "http://127.0.0.1:3100",
     "tier": "full",
     "maxRows": 10,
     "minIntervalMs": 5000,
-    "wdcTextGroup": "LIVE WDC",
-    "wccTextGroup": "LIVE WCC",
-    "titleTextGroup": "LIVE TITLE",
-    "pushTitleText": false
+    "wdcTextGroup": "STANDINGS_WDC_ROWS",
+    "wccTextGroup": "STANDINGS_WCC_ROWS",
+    "wdcTitleTextGroup": "STANDINGS_WDC_TITLE",
+    "wccTitleTextGroup": "STANDINGS_WCC_TITLE",
+    "pushTitleText": true
   },
   "podium": {
     "enabled": true,

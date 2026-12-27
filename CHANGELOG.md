@@ -3,6 +3,15 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] - 2026-12-27 (As It Stands 2027 Wiring)
+
+### Changed
+- Connected `theDirector` end-to-end with LiveOverlay `tyhad-watchalong-2027` **As It Stands** widgets:
+  - Re-enabled `DEFAULT_AS_IT_STANDS_CONFIG.enabled = true` and `pushTitleText = true`.
+  - Updated default text groups to `STANDINGS_WDC_ROWS`, `STANDINGS_WCC_ROWS`, `STANDINGS_WDC_TITLE`, and `STANDINGS_WCC_TITLE`.
+  - Updated `engine/live-order.ts` row format to 5-column alignment (` 1  ANT  442  467  +25`) and added `formatStandingsWdcTitle` / `formatStandingsWccTitle` (refreshing on lap changes).
+  - Added `AS_IT_STANDS` (`OFF` / `WDC` / `WCC`) event state control to `LiveOverlayBridge`, `DirectorHub`, `POST /api/override`, and Control Panel UI (independent of `AUTO` flag mode).
+
 ## [0.3.0] - 2026-12-27 (Tyhad Watchalong 2027 V2.4.1 Migration)
 
 ### Changed

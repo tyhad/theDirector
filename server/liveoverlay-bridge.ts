@@ -16,6 +16,7 @@
  */
 
 import type {
+  AsItStandsViewValue,
   EventBannerValue,
   F1DirectorConfig,
   F1LiveSnapshot,
@@ -37,6 +38,7 @@ export interface LiveOverlayBridgeStatus {
   lastPushedFlag: RaceFlagValue | null
   lastPushedBanner: EventBannerValue | null
   lastPushedTrackMap: TrackMapValue | null
+  lastPushedAsItStands: AsItStandsViewValue | null
 }
 
 export interface LiveOverlayBridgeOptions {
@@ -66,6 +68,7 @@ export class LiveOverlayBridge {
   private lastPushedFlag: RaceFlagValue | null = null
   private lastPushedBanner: EventBannerValue | null = null
   private lastPushedTrackMap: TrackMapValue | null = null
+  private lastPushedAsItStands: AsItStandsViewValue | null = null
 
   private lastPushedEventStates = new Map<string, string>()
   private queuedEventStates = new Map<string, string>()
@@ -102,6 +105,7 @@ export class LiveOverlayBridge {
     this.lastPushedFlag = null
     this.lastPushedBanner = null
     this.lastPushedTrackMap = null
+    this.lastPushedAsItStands = null
     this.lastPushedEventStates.clear()
     this.queuedEventStates.clear()
     this.lastPushedTexts.clear()
@@ -124,6 +128,7 @@ export class LiveOverlayBridge {
       lastPushedFlag: this.lastPushedFlag,
       lastPushedBanner: this.lastPushedBanner,
       lastPushedTrackMap: this.lastPushedTrackMap,
+      lastPushedAsItStands: this.lastPushedAsItStands,
     }
   }
 
@@ -297,6 +302,9 @@ export class LiveOverlayBridge {
     })
     this.queueEventState(tasks, mapping.trackMapGroup, snapshot.trackMap, () => {
       this.lastPushedTrackMap = snapshot.trackMap
+    })
+    this.queueEventState(tasks, mapping.asItStandsGroup, snapshot.asItStandsView, () => {
+      this.lastPushedAsItStands = snapshot.asItStandsView
     })
 
     // 2. EVENT_BANNER + EVENT_DETAIL (always POST EVENT_DETAIL BEFORE activating EVENT_BANNER)

@@ -136,6 +136,14 @@ function renderLiveSnapshot(live, health) {
   trackMapPill.textContent = live.trackMap === 'OFF' ? 'MAP OFF' : 'MAP ON'
   trackMapPill.className = live.trackMap === 'OFF' ? 'pill' : 'pill accent'
 
+  const aisViewPill = el('ais-view-pill')
+  if (aisViewPill) {
+    const view = live.asItStandsView || 'OFF'
+    aisViewPill.hidden = view === 'OFF'
+    aisViewPill.textContent = `STANDINGS: ${view}`
+    aisViewPill.className = view === 'WDC' ? 'pill green' : 'pill accent'
+  }
+
   el('lap-pill').textContent = formatLapLabel(
     live.currentLap,
     live.totalLaps,
@@ -176,6 +184,11 @@ function renderLiveSnapshot(live, health) {
   for (const btn of document.querySelectorAll('[data-trackmap]')) {
     const v = btn.getAttribute('data-trackmap')
     btn.className = `btn sm${v === live.trackMap ? ' active' : ''}`
+  }
+
+  for (const btn of document.querySelectorAll('[data-aisview]')) {
+    const v = btn.getAttribute('data-aisview')
+    btn.className = `btn sm${v === (live.asItStandsView || 'OFF') ? ' active' : ''}`
   }
 
   const fastestPill = el('fastest-pill')
@@ -333,13 +346,15 @@ function hydrateConfigForm(cfg) {
   el('cfg-flag-group').value = cfg.liveOverlay?.raceFlagGroup || 'RACE_FLAG'
   el('cfg-banner-group').value = cfg.liveOverlay?.eventBannerGroup || 'EVENT_BANNER'
   el('cfg-trackmap-group').value = cfg.liveOverlay?.trackMapGroup || 'TRACK_MAP'
+  el('cfg-ais-group').value = cfg.liveOverlay?.asItStandsGroup || 'AS_IT_STANDS'
   el('cfg-detail-group').value = cfg.liveOverlay?.eventDetailTextGroup || 'EVENT_DETAIL'
 
   el('cfg-ttf-url').value = cfg.asItStands?.toTheFlagUrl || 'http://127.0.0.1:3100'
   el('cfg-ais-max-rows').value = String(cfg.asItStands?.maxRows ?? 10)
-  el('cfg-ais-wdc-group').value = cfg.asItStands?.wdcTextGroup || 'LIVE WDC'
-  el('cfg-ais-wcc-group').value = cfg.asItStands?.wccTextGroup || 'LIVE WCC'
-  el('cfg-ais-title-group').value = cfg.asItStands?.titleTextGroup || 'LIVE TITLE'
+  el('cfg-ais-wdc-group').value = cfg.asItStands?.wdcTextGroup || 'STANDINGS_WDC_ROWS'
+  el('cfg-ais-wcc-group').value = cfg.asItStands?.wccTextGroup || 'STANDINGS_WCC_ROWS'
+  el('cfg-ais-wdc-title-group').value = cfg.asItStands?.wdcTitleTextGroup || 'STANDINGS_WDC_TITLE'
+  el('cfg-ais-wcc-title-group').value = cfg.asItStands?.wccTitleTextGroup || 'STANDINGS_WCC_TITLE'
   el('ais-tier').value = cfg.asItStands?.tier || 'full'
   el('cfg-write-token').value = getWriteToken()
   configHydrated = true
@@ -464,6 +479,15 @@ function bindEvents() {
       const trackMap = btn.getAttribute('data-trackmap')
       await postApi('/api/override', { trackMap })
       showToast(`TRACK_MAP -> ${trackMap}`)
+      await pollOnce()
+    })
+  }
+
+  for (const btn of document.querySelectorAll('[data-aisview]')) {
+    btn.addEventListener('click', async () => {
+      const asItStandsView = btn.getAttribute('data-aisview')
+      await postApi('/api/override', { asItStandsView })
+      showToast(`AS_IT_STANDS -> ${asItStandsView}`)
       await pollOnce()
     })
   }
@@ -593,6 +617,7 @@ function bindEvents() {
         raceFlagGroup: el('cfg-flag-group').value.trim(),
         eventBannerGroup: el('cfg-banner-group').value.trim(),
         trackMapGroup: el('cfg-trackmap-group').value.trim(),
+        asItStandsGroup: el('cfg-ais-group').value.trim(),
         eventDetailTextGroup: el('cfg-detail-group').value.trim(),
       },
       asItStands: {
@@ -602,7 +627,8 @@ function bindEvents() {
         maxRows: Number(el('cfg-ais-max-rows').value || 10),
         wdcTextGroup: el('cfg-ais-wdc-group').value.trim(),
         wccTextGroup: el('cfg-ais-wcc-group').value.trim(),
-        titleTextGroup: el('cfg-ais-title-group').value.trim(),
+        wdcTitleTextGroup: el('cfg-ais-wdc-title-group').value.trim(),
+        wccTitleTextGroup: el('cfg-ais-wcc-title-group').value.trim(),
         pushTitleText: el('cfg-ais-push-title').checked,
       },
       podium: {

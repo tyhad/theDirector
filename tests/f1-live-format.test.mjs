@@ -97,7 +97,7 @@ describe('public/f1-live-format.js', () => {
 
   test('formats to-the-flag status pill and As It Stands subtitle', () => {
     expect(formatToTheFlagPill(null).text).toBe('to-the-flag: Standby')
-    expect(formatToTheFlagPill({ enabled: false }).text).toBe('to-the-flag: Hold')
+    expect(formatToTheFlagPill({ enabled: false }).text).toBe('to-the-flag: Disabled')
     expect(formatToTheFlagPill({ enabled: true, withheld: true }).tone).toBe('yellow')
     expect(formatToTheFlagPill({ enabled: true, reachable: true, computeCount: 4 })).toEqual({
       text: 'to-the-flag: OK (4)',

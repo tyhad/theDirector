@@ -91,6 +91,7 @@ export function normalizeDirectorConfig(
     raceFlagGroup: cleanGroupName(rawOverlay.raceFlagGroup, baseOverlay.raceFlagGroup),
     eventBannerGroup: cleanGroupName(rawOverlay.eventBannerGroup, baseOverlay.eventBannerGroup),
     trackMapGroup: cleanGroupName(rawOverlay.trackMapGroup, baseOverlay.trackMapGroup),
+    asItStandsGroup: cleanGroupName(rawOverlay.asItStandsGroup, baseOverlay.asItStandsGroup),
     eventDetailTextGroup: cleanGroupName(rawOverlay.eventDetailTextGroup, baseOverlay.eventDetailTextGroup),
     gpTitleTextGroup: cleanGroupName(rawOverlay.gpTitleTextGroup, baseOverlay.gpTitleTextGroup),
     circuitTextGroup: cleanGroupName(rawOverlay.circuitTextGroup, baseOverlay.circuitTextGroup),
@@ -123,7 +124,8 @@ export function normalizeDirectorConfig(
     minIntervalMs: Math.round(clampNumber(rawAsItStands.minIntervalMs, baseAs.minIntervalMs, 1000, 60_000)),
     wdcTextGroup: cleanGroupName(rawAsItStands.wdcTextGroup, baseAs.wdcTextGroup),
     wccTextGroup: cleanGroupName(rawAsItStands.wccTextGroup, baseAs.wccTextGroup),
-    titleTextGroup: cleanGroupName(rawAsItStands.titleTextGroup, baseAs.titleTextGroup),
+    wdcTitleTextGroup: cleanGroupName(rawAsItStands.wdcTitleTextGroup, baseAs.wdcTitleTextGroup),
+    wccTitleTextGroup: cleanGroupName(rawAsItStands.wccTitleTextGroup, baseAs.wccTitleTextGroup),
     pushTitleText: boolOr(rawAsItStands.pushTitleText, baseAs.pushTitleText ?? DEFAULT_AS_IT_STANDS_CONFIG.pushTitleText),
   }
 

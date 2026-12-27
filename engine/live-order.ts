@@ -250,19 +250,13 @@ export function abbreviateTeam(teamId: string, teamName?: string): string {
   return (source.slice(0, 3) || 'UNK').padEnd(3, ' ')
 }
 
-function formatRankDelta(deltaRank: number): string {
-  if (deltaRank > 0) return `▲${deltaRank}`
-  if (deltaRank < 0) return `▼${Math.abs(deltaRank)}`
-  return ' —'
-}
-
 function formatPointsDelta(deltaPoints: number): string {
-  const signed = `+${deltaPoints}`
-  return `(${signed.padStart(3, ' ')})`
+  const signed = deltaPoints >= 0 ? `+${deltaPoints}` : String(deltaPoints)
+  return signed.padStart(3, ' ')
 }
 
 function formatAlignedRows(
-  items: Array<{ rank: number; code: string; points: number; deltaPoints: number; deltaRank: number }>,
+  items: Array<{ rank: number; code: string; basePoints: number; points: number; deltaPoints: number }>,
   options: FormatStandingsOptions = {},
 ): string {
   const maxRows = Math.max(1, Math.min(24, Math.floor(options.maxRows ?? 10)))
@@ -270,31 +264,30 @@ function formatAlignedRows(
   if (slice.length === 0) return ''
 
   const liveApplied = Boolean(options.liveApplied)
-  const ptsWidth = Math.max(3, ...slice.map((r) => String(r.points).length))
+  const ptsWidth = Math.max(
+    3,
+    ...slice.map((r) => Math.max(String(r.basePoints).length, String(r.points).length)),
+  )
 
   return slice
     .map((row) => {
       const rankCol = String(row.rank).padStart(2, ' ')
       const codeCol = row.code.slice(0, 3).toUpperCase().padEnd(3, ' ')
-      const ptsCol = String(row.points).padStart(ptsWidth, ' ')
-      if (!liveApplied) {
-        return `${rankCol}  ${codeCol}  ${ptsCol}`
-      }
-      const deltaPtsCol = formatPointsDelta(row.deltaPoints)
-      const arrowCol = formatRankDelta(row.deltaRank)
-      return `${rankCol}  ${codeCol}  ${ptsCol} ${deltaPtsCol} ${arrowCol}`
+      const baseCol = String(row.basePoints).padStart(ptsWidth, ' ')
+      const liveCol = String(liveApplied ? row.points : row.basePoints).padStart(ptsWidth, ' ')
+      const deltaCol = formatPointsDelta(liveApplied ? row.deltaPoints : 0)
+      return `${rankCol}  ${codeCol}  ${baseCol}  ${liveCol}  ${deltaCol}`
     })
     .join('\n')
 }
 
 /**
- * Format neatly aligned Top-10 WDC standings for LiveOverlay (`LIVE WDC`).
+ * Format 5-column aligned Top-10 WDC standings for LiveOverlay (`STANDINGS_WDC_ROWS`).
  *
- * Example (live race):
+ * Example:
  * ```text
- *  1  ANT  345 (+25)  —
- *  2  NOR  316 (+18) ▲1
- *  3  VER  309 (+15) ▼1
+ *  1  ANT  442  467  +25
+ * 10  GAS   54   55   +1
  * ```
  */
 export function formatLiveWdcText(
@@ -305,16 +298,16 @@ export function formatLiveWdcText(
     rows.map((r) => ({
       rank: r.rank,
       code: r.driver,
+      basePoints: r.basePoints,
       points: r.points,
       deltaPoints: r.deltaPoints,
-      deltaRank: r.deltaRank,
     })),
     options,
   )
 }
 
 /**
- * Format neatly aligned Top-10 WCC standings for LiveOverlay (`LIVE WCC`).
+ * Format 5-column aligned Top-10 WCC standings for LiveOverlay (`STANDINGS_WCC_ROWS`).
  */
 export function formatLiveWccText(
   rows: readonly AsItStandsWccRow[],
@@ -324,12 +317,55 @@ export function formatLiveWccText(
     rows.map((r) => ({
       rank: r.rank,
       code: abbreviateTeam(r.team, r.name),
+      basePoints: r.basePoints,
       points: r.points,
       deltaPoints: r.deltaPoints,
-      deltaRank: r.deltaRank,
     })),
     options,
   )
+}
+
+/**
+ * Format header title for `STANDINGS_WDC_TITLE`.
+ */
+export function formatStandingsWdcTitle(options: {
+  liveApplied?: boolean
+  provisional?: boolean
+  lap?: number | null
+  totalLaps?: number | null
+} = {}): string {
+  if (!options.liveApplied) {
+    return 'DRIVERS CHAMPIONSHIP · BASELINE'
+  }
+  const hasLap = typeof options.lap === 'number' && options.lap > 0
+  const hasTotal = typeof options.totalLaps === 'number' && options.totalLaps > 0
+  const lapSuffix = hasLap
+    ? hasTotal
+      ? ` · LAP ${options.lap} / ${options.totalLaps}`
+      : ` · LAP ${options.lap}`
+    : ''
+  if (options.provisional) {
+    return hasLap ? `PROVISIONAL WDC${lapSuffix}` : 'PROVISIONAL AS IT STANDS'
+  }
+  return `LIVE AS IT STANDS${lapSuffix}`
+}
+
+/**
+ * Format header title for `STANDINGS_WCC_TITLE`.
+ */
+export function formatStandingsWccTitle(options: {
+  liveApplied?: boolean
+  provisional?: boolean
+  lap?: number | null
+  totalLaps?: number | null
+} = {}): string {
+  if (!options.liveApplied) {
+    return 'CONSTRUCTORS CHAMPIONSHIP · BASELINE'
+  }
+  if (options.provisional) {
+    return 'CONSTRUCTORS CHAMPIONSHIP · PROVISIONAL'
+  }
+  return 'CONSTRUCTORS CHAMPIONSHIP · LIVE'
 }
 
 /**
