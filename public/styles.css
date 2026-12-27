@@ -181,7 +181,6 @@ body {
 .live-banner {
   background: var(--color-s2);
   border: 1px solid var(--color-line);
-  border-left: 5px solid var(--color-line);
   border-radius: 8px;
   padding: 14px;
   display: flex;
@@ -192,19 +191,19 @@ body {
 }
 
 .live-banner.tone-green {
-  border-left-color: var(--color-green);
+  border-color: var(--color-green);
 }
 .live-banner.tone-yellow {
-  border-left-color: var(--color-yellow);
+  border-color: var(--color-yellow);
 }
 .live-banner.tone-orange {
-  border-left-color: var(--color-orange);
+  border-color: var(--color-orange);
 }
 .live-banner.tone-red {
-  border-left-color: var(--color-red);
+  border-color: var(--color-red);
 }
 .live-banner.tone-purple {
-  border-left-color: var(--color-purple);
+  border-color: var(--color-purple);
 }
 
 .flag-big {
@@ -317,6 +316,49 @@ select:focus-visible {
   gap: 8px;
 }
 
+.phase-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 600px) {
+  .phase-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.rc-meta-line {
+  font-size: 13px;
+  color: var(--color-text-2);
+  padding: 2px 2px 0;
+}
+
+.banner-trigger-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+@media (min-width: 600px) {
+  .banner-trigger-row {
+    grid-template-columns: 160px 1fr auto;
+  }
+}
+
+.banner-trigger-row select,
+.banner-trigger-row input[type='text'] {
+  background: var(--color-s2);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+  padding: 6px 10px;
+  min-height: 36px;
+}
+
 .delay-hero {
   display: flex;
   align-items: baseline;
@@ -343,6 +385,7 @@ input[type='range'] {
   max-height: 310px;
   overflow-y: auto;
   border-top: 1px solid var(--color-line);
+  padding-top: 8px;
 }
 
 .event-row {
@@ -499,8 +542,7 @@ details > summary::-webkit-details-marker {
 
 .standings-title-bar {
   background: var(--color-s2);
-  border: 1px solid var(--color-line);
-  border-left: 4px solid var(--color-accent);
+  border: 1px solid var(--color-accent);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;

@@ -7,31 +7,43 @@
  */
 
 export const FLAG_DISPLAY = Object.freeze({
-  NONE: { label: 'Track Clear', short: 'CLEAR', tone: 'neutral', symbol: '●' },
-  GREEN: { label: 'Green Flag', short: 'GREEN', tone: 'green', symbol: '●' },
+  CLEAR: { label: 'Track Clear', short: 'CLEAR', tone: 'green', symbol: '●' },
   YELLOW: { label: 'Yellow Flag', short: 'YELLOW', tone: 'yellow', symbol: '▲' },
-  doubleYELLOW: { label: 'Double Yellow', short: '2× YELLOW', tone: 'yellow', symbol: '▲▲' },
   VSC: { label: 'Virtual Safety Car', short: 'VSC', tone: 'orange', symbol: '◆' },
   SC: { label: 'Safety Car', short: 'SC', tone: 'orange', symbol: '◆' },
   RED: { label: 'Red Flag', short: 'RED', tone: 'red', symbol: '■' },
-  'Chequered Flag': { label: 'Chequered Flag', short: 'CHEQUERED', tone: 'purple', symbol: '⚑' },
+  CHEQUERED: { label: 'Chequered Flag', short: 'CHEQUERED', tone: 'purple', symbol: '⚑' },
 })
 
-export const LIGHT_DISPLAY = Object.freeze({
-  OFF: { label: 'Lights Off', tone: 'neutral' },
-  'FORMATION LAP': { label: 'Formation Lap', tone: 'yellow' },
-  BLUE: { label: 'Blue Light', tone: 'accent' },
-  START: { label: 'Start Lights', tone: 'red' },
+export const PHASE_DISPLAY = Object.freeze({
+  'PRE-RACE': { label: 'PRE-RACE', tone: 'accent' },
+  LIVE: { label: 'LIVE', tone: 'green' },
+  'RED FLAG TALK': { label: 'RED FLAG TALK', tone: 'red' },
+  'POST-RACE': { label: 'POST-RACE', tone: 'purple' },
 })
 
-export function formatFlagBadge(liveOverlayFlag) {
-  const key = typeof liveOverlayFlag === 'string' ? liveOverlayFlag : 'NONE'
-  return FLAG_DISPLAY[key] || FLAG_DISPLAY.NONE
+export const BANNER_DISPLAY = Object.freeze({
+  OFF: { label: 'OFF', tone: 'neutral' },
+  'FASTEST LAP': { label: 'FASTEST LAP', tone: 'purple' },
+  PENALTY: { label: 'PENALTY', tone: 'red' },
+  INVESTIGATION: { label: 'INVESTIGATION', tone: 'yellow' },
+  'PIT WINDOW': { label: 'PIT WINDOW', tone: 'accent' },
+  WEATHER: { label: 'WEATHER', tone: 'orange' },
+})
+
+export function formatFlagBadge(raceFlag) {
+  const key = typeof raceFlag === 'string' ? raceFlag : 'CLEAR'
+  return FLAG_DISPLAY[key] || FLAG_DISPLAY.CLEAR
 }
 
-export function formatLightBadge(liveOverlayLight) {
-  const key = typeof liveOverlayLight === 'string' ? liveOverlayLight : 'OFF'
-  return LIGHT_DISPLAY[key] || LIGHT_DISPLAY.OFF
+export function formatPhaseBadge(sessionPhase) {
+  const key = typeof sessionPhase === 'string' ? sessionPhase : 'LIVE'
+  return PHASE_DISPLAY[key] || PHASE_DISPLAY.LIVE
+}
+
+export function formatBannerBadge(eventBanner) {
+  const key = typeof eventBanner === 'string' ? eventBanner : 'OFF'
+  return BANNER_DISPLAY[key] || BANNER_DISPLAY.OFF
 }
 
 export function formatDelayLabel(delaySec) {
@@ -40,29 +52,49 @@ export function formatDelayLabel(delaySec) {
   return `${n.toFixed(1)}s`
 }
 
-export function formatLapLabel(currentLap, totalLaps, clockRemaining) {
+export function formatLapLabel(currentLap, totalLaps, clockRemaining, qualifyingPart = null) {
+  const qp = typeof qualifyingPart === 'string' && qualifyingPart.trim() ? qualifyingPart.trim() : null
+  const clock = typeof clockRemaining === 'string' && clockRemaining.trim() ? clockRemaining.trim() : null
+  if (qp) {
+    return clock ? `${qp} · ${clock}` : qp
+  }
   const cur = Number(currentLap)
   const tot = Number(totalLaps)
-  if (Number.isFinite(cur) && cur > 0 && Number.isFinite(tot) && tot > 0) {
+  if (Number.isFinite(cur) && cur >= 0 && Number.isFinite(tot) && tot > 0) {
     return `Lap ${cur} / ${tot}`
   }
   if (Number.isFinite(cur) && cur > 0) {
     return `Lap ${cur}`
   }
-  if (typeof clockRemaining === 'string' && clockRemaining.trim()) {
-    return `Clock ${clockRemaining.trim()}`
+  if (clock) {
+    return `Clock ${clock}`
   }
   return 'Standby'
 }
 
-export function formatWeatherLine(trackTempC, airTempC, rainfall) {
-  const parts = []
-  parts.push(rainfall ? 'Rain on track' : 'Dry track')
+export function formatWeatherLine(
+  trackTempC,
+  airTempC,
+  rainfall,
+  windKph = null,
+  humidityPct = null,
+  drsZones = null,
+) {
+  const parts = [rainfall ? 'WET // RAIN' : 'DRY // CLEAR']
   if (trackTempC !== null && trackTempC !== undefined && String(trackTempC).trim()) {
     parts.push(`Track ${String(trackTempC).trim()}°C`)
   }
   if (airTempC !== null && airTempC !== undefined && String(airTempC).trim()) {
     parts.push(`Air ${String(airTempC).trim()}°C`)
+  }
+  if (windKph !== null && windKph !== undefined && Number.isFinite(Number(windKph))) {
+    parts.push(`${Math.round(Number(windKph))} KPH`)
+  }
+  if (humidityPct !== null && humidityPct !== undefined && Number.isFinite(Number(humidityPct))) {
+    parts.push(`${Math.round(Number(humidityPct))}%`)
+  }
+  if (typeof drsZones === 'string' && drsZones.trim()) {
+    parts.push(`DRS ${drsZones.trim()}`)
   }
   return parts.join(' · ')
 }
@@ -199,7 +231,7 @@ export function formatToTheFlagPill(toTheFlag) {
     return { text: 'to-the-flag: Standby', tone: '', title: '' }
   }
   if (toTheFlag.enabled === false) {
-    return { text: 'to-the-flag: Disabled', tone: '', title: '' }
+    return { text: 'to-the-flag: Hold', tone: '', title: 'As It Stands is disabled (early season)' }
   }
   if (toTheFlag.withheld === true) {
     return {
@@ -232,7 +264,7 @@ export function formatToTheFlagPill(toTheFlag) {
 
 export function formatAsItStandsStatus(snap) {
   if (!snap || typeof snap !== 'object') {
-    return 'Standby · Waiting for to-the-flag'
+    return 'Hold · Waiting for to-the-flag'
   }
   if (snap.withheld) {
     return 'Timing Withheld · Last standings frozen'
@@ -260,9 +292,11 @@ export function formatAsItStandsStatus(snap) {
 if (typeof globalThis !== 'undefined') {
   globalThis.DirectorFormat = {
     FLAG_DISPLAY,
-    LIGHT_DISPLAY,
+    PHASE_DISPLAY,
+    BANNER_DISPLAY,
     formatFlagBadge,
-    formatLightBadge,
+    formatPhaseBadge,
+    formatBannerBadge,
     formatDelayLabel,
     formatLapLabel,
     formatWeatherLine,

@@ -1,21 +1,27 @@
 /**
  * Edge-triggered HTTP driver for LiveOverlay (`server/liveoverlay-bridge.ts`).
  *
- * Drives `F1_Portrait_2` (`FLAG`, `LIGHT`, `MID MARQUEE`) exclusively through
- * LiveOverlay's existing `/api/control-state/*` endpoints (zero edits to LiveOverlay).
+ * Drives Tyhad Watchalong 2027 (`tyhad-watchalong-2027`: `watchalong-16x9` & `watchalong-9x16`)
+ * exclusively through LiveOverlay's `/api/control-state/*` endpoints.
  *
  * Guarantees:
  * - Strictly edge-triggered: only POSTs when target value changes.
- * - Save-and-restore for `MID MARQUEE` across alert `showing -> idle`.
- * - Non-blocking serialized dispatch queue with strict timeout (`250ms` default).
- * - Fail-silent when LiveOverlay is unreachable.
+ * - HTTP 2xx commit-only: failed pushes do not poison edge caches.
+ * - Event Banner ordering: always POSTs `EVENT_DETAIL` BEFORE activating `EVENT_BANNER`.
+ * - Weather throttling: pushes `TRACK_TEMP`, `AIR_TEMP`, `WIND_HUMID`, `RAIN_RISK`
+ *   at most once per `weatherMinIntervalMs` (default 30s), except immediately on
+ *   first push or when `rainfall` flips.
+ * - Never touches the 14 editorial Phase Card slots (only opt-in `PRERACE_TITLE`).
+ * - Non-blocking serialized dispatch queue with retry cooldown and health recovery.
  */
 
 import type {
+  EventBannerValue,
   F1DirectorConfig,
   F1LiveSnapshot,
-  LiveOverlayFlagValue,
-  LiveOverlayLightValue,
+  RaceFlagValue,
+  SessionPhaseValue,
+  TrackMapValue,
 } from '../engine/types.ts'
 import type { FetchLike } from './sse-client.ts'
 import { logDirectorError, logDirectorInfo } from './error-log.ts'
@@ -27,9 +33,10 @@ export interface LiveOverlayBridgeStatus {
   lastSuccessAtMs: number | null
   lastError: string | null
   pushCount: number
-  lastPushedFlag: LiveOverlayFlagValue | null
-  lastPushedLight: LiveOverlayLightValue | null
-  marqueeOverridden: boolean
+  lastPushedPhase: SessionPhaseValue | null
+  lastPushedFlag: RaceFlagValue | null
+  lastPushedBanner: EventBannerValue | null
+  lastPushedTrackMap: TrackMapValue | null
 }
 
 export interface LiveOverlayBridgeOptions {
@@ -55,20 +62,21 @@ export class LiveOverlayBridge {
   private lastError: string | null = null
   private pushCount = 0
 
-  private lastPushedFlag: LiveOverlayFlagValue | null = null
-  private lastPushedLight: LiveOverlayLightValue | null = null
-  private lastPushedAlertSeq = 0
-  private lastPushedTexts = new Map<string, string>()
-  private marqueeOverridden = false
-  private savedMarqueeText = ''
+  private lastPushedPhase: SessionPhaseValue | null = null
+  private lastPushedFlag: RaceFlagValue | null = null
+  private lastPushedBanner: EventBannerValue | null = null
+  private lastPushedTrackMap: TrackMapValue | null = null
 
-  private nextRetryAtMs = 0
-  private queuedFlag: LiveOverlayFlagValue | null = null
-  private queuedLight: LiveOverlayLightValue | null = null
-  private queuedAlertSeq = 0
-  private queuedAlertIdle = false
+  private lastPushedEventStates = new Map<string, string>()
+  private queuedEventStates = new Map<string, string>()
+  private lastPushedTexts = new Map<string, string>()
   private queuedTexts = new Map<string, string>()
 
+  private lastWeatherPushAtMs: number | null = null
+  private lastWeatherRainfall: boolean | null = null
+  private weatherPushQueued = false
+
+  private nextRetryAtMs = 0
   private dispatchQueue: Promise<void> = Promise.resolve()
 
   constructor(options: LiveOverlayBridgeOptions) {
@@ -90,18 +98,18 @@ export class LiveOverlayBridge {
   }
 
   resetTracking(): void {
+    this.lastPushedPhase = null
     this.lastPushedFlag = null
-    this.lastPushedLight = null
-    this.lastPushedAlertSeq = 0
+    this.lastPushedBanner = null
+    this.lastPushedTrackMap = null
+    this.lastPushedEventStates.clear()
+    this.queuedEventStates.clear()
     this.lastPushedTexts.clear()
-    this.marqueeOverridden = false
-    this.savedMarqueeText = ''
-    this.nextRetryAtMs = 0
-    this.queuedFlag = null
-    this.queuedLight = null
-    this.queuedAlertSeq = 0
-    this.queuedAlertIdle = false
     this.queuedTexts.clear()
+    this.lastWeatherPushAtMs = null
+    this.lastWeatherRainfall = null
+    this.weatherPushQueued = false
+    this.nextRetryAtMs = 0
   }
 
   getStatus(): LiveOverlayBridgeStatus {
@@ -112,9 +120,10 @@ export class LiveOverlayBridge {
       lastSuccessAtMs: this.lastSuccessAtMs,
       lastError: this.lastError,
       pushCount: this.pushCount,
+      lastPushedPhase: this.lastPushedPhase,
       lastPushedFlag: this.lastPushedFlag,
-      lastPushedLight: this.lastPushedLight,
-      marqueeOverridden: this.marqueeOverridden,
+      lastPushedBanner: this.lastPushedBanner,
+      lastPushedTrackMap: this.lastPushedTrackMap,
     }
   }
 
@@ -212,15 +221,59 @@ export class LiveOverlayBridge {
     return (await this.requestJson(path, 'POST', { value })) !== null
   }
 
-  private async readControlText(group: string): Promise<string | null> {
-    const data = await this.requestJson('/api/control-state', 'GET')
-    if (!data || typeof data !== 'object') return null
-    const texts = data.texts
-    if (!texts || typeof texts !== 'object') return null
-    const entry = (texts as Record<string, unknown>)[group]
-    if (!entry || typeof entry !== 'object') return null
-    const value = (entry as Record<string, unknown>).value
-    return typeof value === 'string' ? value : ''
+  private queueEventState(
+    tasks: Array<() => Promise<void>>,
+    group: string,
+    value: string,
+    onSuccess?: () => void,
+  ): void {
+    const trimmed = group.trim()
+    if (!trimmed) return
+    if (this.lastPushedEventStates.get(trimmed) === value) return
+    if (this.queuedEventStates.get(trimmed) === value) return
+    this.queuedEventStates.set(trimmed, value)
+    tasks.push(async () => {
+      try {
+        const ok = await this.postEventState(trimmed, value)
+        if (ok) {
+          this.lastPushedEventStates.set(trimmed, value)
+          onSuccess?.()
+        } else {
+          this.nextRetryAtMs = this.now() + this.retryCooldownMs
+        }
+      } finally {
+        if (this.queuedEventStates.get(trimmed) === value) {
+          this.queuedEventStates.delete(trimmed)
+        }
+      }
+    })
+  }
+
+  private queueText(
+    tasks: Array<() => Promise<void>>,
+    group: string,
+    value: string | null | undefined,
+  ): boolean {
+    const trimmed = group.trim()
+    if (!trimmed || value === null || value === undefined || value === '') return false
+    if (this.lastPushedTexts.get(trimmed) === value) return false
+    if (this.queuedTexts.get(trimmed) === value) return false
+    this.queuedTexts.set(trimmed, value)
+    tasks.push(async () => {
+      try {
+        const ok = await this.postControlText(trimmed, value)
+        if (ok) {
+          this.lastPushedTexts.set(trimmed, value)
+        } else {
+          this.nextRetryAtMs = this.now() + this.retryCooldownMs
+        }
+      } finally {
+        if (this.queuedTexts.get(trimmed) === value) {
+          this.queuedTexts.delete(trimmed)
+        }
+      }
+    })
+    return true
   }
 
   apply(snapshot: F1LiveSnapshot, config: F1DirectorConfig): Promise<void> {
@@ -235,86 +288,91 @@ export class LiveOverlayBridge {
 
     const tasks: Array<() => Promise<void>> = []
 
-    if (snapshot.liveOverlayFlag !== this.lastPushedFlag && snapshot.liveOverlayFlag !== this.queuedFlag) {
-      const nextFlag = snapshot.liveOverlayFlag
-      this.queuedFlag = nextFlag
+    // 1. Primary Event States: SESSION_PHASE, RACE_FLAG, TRACK_MAP
+    this.queueEventState(tasks, mapping.sessionPhaseGroup, snapshot.sessionPhase, () => {
+      this.lastPushedPhase = snapshot.sessionPhase
+    })
+    this.queueEventState(tasks, mapping.raceFlagGroup, snapshot.raceFlag, () => {
+      this.lastPushedFlag = snapshot.raceFlag
+    })
+    this.queueEventState(tasks, mapping.trackMapGroup, snapshot.trackMap, () => {
+      this.lastPushedTrackMap = snapshot.trackMap
+    })
+
+    // 2. EVENT_BANNER + EVENT_DETAIL (always POST EVENT_DETAIL BEFORE activating EVENT_BANNER)
+    if (snapshot.eventBanner !== 'OFF') {
+      this.queueText(tasks, mapping.eventDetailTextGroup, snapshot.eventDetail)
+      this.queueEventState(tasks, mapping.eventBannerGroup, snapshot.eventBanner, () => {
+        this.lastPushedBanner = snapshot.eventBanner
+      })
+    } else {
+      this.queueEventState(tasks, mapping.eventBannerGroup, 'OFF', () => {
+        this.lastPushedBanner = 'OFF'
+      })
+    }
+
+    // 3. Immediate Race Control Bar texts + DRS_ZONES
+    const texts = snapshot.overlayTexts
+    this.queueText(tasks, mapping.gpTitleTextGroup, texts.gpTitle)
+    this.queueText(tasks, mapping.circuitTextGroup, texts.circuit)
+    this.queueText(tasks, mapping.sessionNameTextGroup, texts.sessionName)
+    this.queueText(tasks, mapping.lapCounterTextGroup, texts.lapCounter)
+    this.queueText(tasks, mapping.gpSession9x16TextGroup, texts.gpSession9x16)
+    this.queueText(tasks, mapping.lapMeta9x16TextGroup, texts.lapMeta9x16)
+    this.queueText(tasks, mapping.drsZonesTextGroup, texts.drsZones)
+
+    // 4. Throttled Track & Weather texts (immediate on first push or rainfall flip)
+    const nowMs = this.now()
+    const weatherEntries: Array<{ group: string; value: string | null }> = [
+      { group: mapping.trackTempTextGroup, value: texts.trackTemp },
+      { group: mapping.airTempTextGroup, value: texts.airTemp },
+      { group: mapping.windHumidTextGroup, value: texts.windHumid },
+      { group: mapping.rainRiskTextGroup, value: texts.rainRisk },
+    ]
+    const pendingWeather = weatherEntries.filter((entry) => {
+      const group = entry.group.trim()
+      if (!group || entry.value === null || entry.value === '') return false
+      return this.lastPushedTexts.get(group) !== entry.value
+    })
+    const weatherDue =
+      this.lastWeatherPushAtMs === null ||
+      this.lastWeatherRainfall !== snapshot.rainfall ||
+      nowMs - this.lastWeatherPushAtMs >= mapping.weatherMinIntervalMs
+
+    if (pendingWeather.length > 0 && weatherDue && !this.weatherPushQueued) {
+      const targetRainfall = snapshot.rainfall
+      this.weatherPushQueued = true
       tasks.push(async () => {
         try {
-          const ok = await this.postEventState(mapping.flagEventGroup, nextFlag)
-          if (ok) {
-            this.lastPushedFlag = nextFlag
-          } else {
-            this.nextRetryAtMs = this.now() + this.retryCooldownMs
+          let allOk = true
+          for (const item of pendingWeather) {
+            const group = item.group.trim()
+            const val = item.value!
+            const ok = await this.postControlText(group, val)
+            if (ok) {
+              this.lastPushedTexts.set(group, val)
+            } else {
+              allOk = false
+              this.nextRetryAtMs = this.now() + this.retryCooldownMs
+            }
+          }
+          if (allOk) {
+            this.lastWeatherPushAtMs = this.now()
+            this.lastWeatherRainfall = targetRainfall
           }
         } finally {
-          if (this.queuedFlag === nextFlag) this.queuedFlag = null
+          this.weatherPushQueued = false
         }
       })
     }
 
-    if (snapshot.liveOverlayLight !== this.lastPushedLight && snapshot.liveOverlayLight !== this.queuedLight) {
-      const nextLight = snapshot.liveOverlayLight
-      this.queuedLight = nextLight
-      tasks.push(async () => {
-        try {
-          const ok = await this.postEventState(mapping.lightEventGroup, nextLight)
-          if (ok) {
-            this.lastPushedLight = nextLight
-          } else {
-            this.nextRetryAtMs = this.now() + this.retryCooldownMs
-          }
-        } finally {
-          if (this.queuedLight === nextLight) this.queuedLight = null
-        }
-      })
-    }
-
+    // 5. Opt-in PRERACE_TITLE countdown (never touch other 14 Phase Card slots)
     if (
-      snapshot.alert.state === 'showing' &&
-      snapshot.alert.alert !== null &&
-      snapshot.alert.seq !== this.lastPushedAlertSeq &&
-      snapshot.alert.seq !== this.queuedAlertSeq
+      mapping.autoPreraceCountdown &&
+      snapshot.sessionPhase === 'PRE-RACE' &&
+      texts.preraceTitle !== null
     ) {
-      const alertSeq = snapshot.alert.seq
-      const marqueeText = snapshot.alert.alert.marqueeText
-      const shouldSavePrevious = !this.marqueeOverridden && mapping.restoreMarqueeOnIdle
-      this.queuedAlertSeq = alertSeq
-      tasks.push(async () => {
-        try {
-          if (shouldSavePrevious) {
-            const existing = await this.readControlText(mapping.marqueeTextGroup)
-            this.savedMarqueeText = existing ?? ''
-          }
-          const ok = await this.postControlText(mapping.marqueeTextGroup, marqueeText)
-          if (ok) {
-            this.lastPushedAlertSeq = alertSeq
-            this.marqueeOverridden = true
-          } else {
-            this.nextRetryAtMs = this.now() + this.retryCooldownMs
-          }
-        } finally {
-          if (this.queuedAlertSeq === alertSeq) this.queuedAlertSeq = 0
-        }
-      })
-    } else if (snapshot.alert.state === 'idle' && this.marqueeOverridden && !this.queuedAlertIdle) {
-      const shouldRestore = mapping.restoreMarqueeOnIdle
-      this.queuedAlertIdle = true
-      tasks.push(async () => {
-        try {
-          if (!shouldRestore) {
-            this.marqueeOverridden = false
-            return
-          }
-          const ok = await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
-          if (ok) {
-            this.marqueeOverridden = false
-          } else {
-            this.nextRetryAtMs = this.now() + this.retryCooldownMs
-          }
-        } finally {
-          this.queuedAlertIdle = false
-        }
-      })
+      this.queueText(tasks, mapping.preraceTitleTextGroup, texts.preraceTitle)
     }
 
     if (tasks.length === 0) {
@@ -335,18 +393,16 @@ export class LiveOverlayBridge {
       return this.dispatchQueue
     }
 
-    const shouldRestore = this.marqueeOverridden && mapping.restoreMarqueeOnIdle
-
     return this.enqueue(async () => {
-      const okFlag = await this.postEventState(mapping.flagEventGroup, 'NONE')
-      if (okFlag) this.lastPushedFlag = 'NONE'
-      const okLight = await this.postEventState(mapping.lightEventGroup, 'OFF')
-      if (okLight) this.lastPushedLight = 'OFF'
-      if (shouldRestore) {
-        const okRestore = await this.postControlText(mapping.marqueeTextGroup, this.savedMarqueeText)
-        if (okRestore) this.marqueeOverridden = false
-      } else {
-        this.marqueeOverridden = false
+      const okFlag = await this.postEventState(mapping.raceFlagGroup, 'CLEAR')
+      if (okFlag) {
+        this.lastPushedEventStates.set(mapping.raceFlagGroup.trim(), 'CLEAR')
+        this.lastPushedFlag = 'CLEAR'
+      }
+      const okBanner = await this.postEventState(mapping.eventBannerGroup, 'OFF')
+      if (okBanner) {
+        this.lastPushedEventStates.set(mapping.eventBannerGroup.trim(), 'OFF')
+        this.lastPushedBanner = 'OFF'
       }
     })
   }

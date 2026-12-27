@@ -8,9 +8,11 @@
 import { Elysia, t } from 'elysia'
 import { resolve } from 'node:path'
 import type {
+  ActiveEventBannerValue,
   DirectorMode,
-  LiveOverlayFlagValue,
-  LiveOverlayLightValue,
+  RaceFlagValue,
+  SessionPhaseValue,
+  TrackMapValue,
 } from '../engine/types.ts'
 import { DirectorHub } from './director-hub.ts'
 import { installDirectorErrorHandlers, logDirectorError, logDirectorInfo } from './error-log.ts'
@@ -19,17 +21,28 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const MIN_WRITE_TOKEN_LENGTH = 16
 
 const VALID_MODES = new Set<DirectorMode>(['auto', 'paused', 'manual'])
-const VALID_FLAGS = new Set<LiveOverlayFlagValue>([
-  'NONE',
-  'GREEN',
+const VALID_FLAGS = new Set<RaceFlagValue>([
+  'CLEAR',
   'YELLOW',
-  'doubleYELLOW',
   'VSC',
   'SC',
   'RED',
-  'Chequered Flag',
+  'CHEQUERED',
 ])
-const VALID_LIGHTS = new Set<LiveOverlayLightValue>(['OFF', 'FORMATION LAP', 'BLUE', 'START'])
+const VALID_PHASES = new Set<SessionPhaseValue>([
+  'LIVE',
+  'PRE-RACE',
+  'RED FLAG TALK',
+  'POST-RACE',
+])
+const VALID_BANNERS = new Set<ActiveEventBannerValue>([
+  'FASTEST LAP',
+  'PENALTY',
+  'INVESTIGATION',
+  'PIT WINDOW',
+  'WEATHER',
+])
+const VALID_TRACK_MAP = new Set<TrackMapValue>(['ON', 'OFF'])
 
 export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase())
@@ -102,8 +115,13 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
         replayActive: snap.replayActive,
         delaySec: snap.delaySec,
         trackFlag: snap.trackFlag,
-        liveOverlayFlag: snap.liveOverlayFlag,
-        liveOverlayLight: snap.liveOverlayLight,
+        sessionPhase: snap.sessionPhase,
+        suggestedSessionPhase: snap.suggestedSessionPhase,
+        raceFlag: snap.raceFlag,
+        eventBanner: snap.eventBanner,
+        eventDetail: snap.eventDetail,
+        trackMap: snap.trackMap,
+        qualifyingPart: snap.qualifyingPart,
         currentLap: snap.currentLap,
         totalLaps: snap.totalLaps,
         rainfall: snap.rainfall,
@@ -157,23 +175,48 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
         }
         if (
           body.forcedFlag !== undefined &&
-          !VALID_FLAGS.has(body.forcedFlag as LiveOverlayFlagValue)
+          !VALID_FLAGS.has(body.forcedFlag as RaceFlagValue)
         ) {
           set.status = 400
           return { success: false, message: `Invalid forcedFlag "${body.forcedFlag}"` }
         }
         if (
-          body.forcedLight !== undefined &&
-          !VALID_LIGHTS.has(body.forcedLight as LiveOverlayLightValue)
+          body.sessionPhase !== undefined &&
+          !VALID_PHASES.has(body.sessionPhase as SessionPhaseValue)
         ) {
           set.status = 400
-          return { success: false, message: `Invalid forcedLight "${body.forcedLight}"` }
+          return { success: false, message: `Invalid sessionPhase "${body.sessionPhase}"` }
+        }
+        if (
+          body.trackMap !== undefined &&
+          !VALID_TRACK_MAP.has(body.trackMap as TrackMapValue)
+        ) {
+          set.status = 400
+          return { success: false, message: `Invalid trackMap "${body.trackMap}"` }
+        }
+        if (
+          body.triggerBanner !== undefined &&
+          !VALID_BANNERS.has(body.triggerBanner.banner as ActiveEventBannerValue)
+        ) {
+          set.status = 400
+          return {
+            success: false,
+            message: `Invalid triggerBanner.banner "${body.triggerBanner.banner}"`,
+          }
         }
 
         const snapshot = await hub.setOverride({
           mode: body.mode as DirectorMode | undefined,
-          forcedFlag: body.forcedFlag as LiveOverlayFlagValue | undefined,
-          forcedLight: body.forcedLight as LiveOverlayLightValue | undefined,
+          forcedFlag: body.forcedFlag as RaceFlagValue | undefined,
+          sessionPhase: body.sessionPhase as SessionPhaseValue | undefined,
+          trackMap: body.trackMap as TrackMapValue | undefined,
+          triggerBanner: body.triggerBanner
+            ? {
+                banner: body.triggerBanner.banner as ActiveEventBannerValue,
+                detail: body.triggerBanner.detail,
+              }
+            : undefined,
+          dismissBanner: body.dismissBanner === true,
           forceClear: body.forceClear === true,
         })
         return { success: true, snapshot }
@@ -182,7 +225,15 @@ export function createDirectorApp(hub: DirectorHub, options: CreateDirectorAppOp
         body: t.Object({
           mode: t.Optional(t.String()),
           forcedFlag: t.Optional(t.String()),
-          forcedLight: t.Optional(t.String()),
+          sessionPhase: t.Optional(t.String()),
+          trackMap: t.Optional(t.String()),
+          triggerBanner: t.Optional(
+            t.Object({
+              banner: t.String(),
+              detail: t.String(),
+            }),
+          ),
+          dismissBanner: t.Optional(t.Boolean()),
           forceClear: t.Optional(t.Boolean()),
         }),
       },

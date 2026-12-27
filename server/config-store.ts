@@ -50,6 +50,11 @@ function cleanGroupName(value: unknown, fallback: string): string {
   return trimmed
 }
 
+function cleanOverrideText(value: unknown, fallback: string, maxLen = 80): string {
+  if (typeof value !== 'string') return fallback
+  return value.trim().slice(0, maxLen)
+}
+
 function boolOr(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
@@ -72,19 +77,36 @@ export function normalizeDirectorConfig(
     investigations: boolOr(rawFilters.investigations, base.filters.investigations ?? DEFAULT_ALERT_FILTER_CONFIG.investigations),
     trackLimits: boolOr(rawFilters.trackLimits, base.filters.trackLimits ?? DEFAULT_ALERT_FILTER_CONFIG.trackLimits),
     pitStops: boolOr(rawFilters.pitStops, base.filters.pitStops ?? DEFAULT_ALERT_FILTER_CONFIG.pitStops),
-    blueFlag: boolOr(rawFilters.blueFlag, base.filters.blueFlag ?? DEFAULT_ALERT_FILTER_CONFIG.blueFlag),
   }
 
+  const baseOverlay = { ...DEFAULT_LIVEOVERLAY_MAPPING, ...base.liveOverlay }
   const liveOverlay: LiveOverlayMappingConfig = {
-    enabled: boolOr(rawOverlay.enabled, base.liveOverlay.enabled ?? DEFAULT_LIVEOVERLAY_MAPPING.enabled),
-    flagEventGroup: cleanGroupName(rawOverlay.flagEventGroup, base.liveOverlay.flagEventGroup),
-    lightEventGroup: cleanGroupName(rawOverlay.lightEventGroup, base.liveOverlay.lightEventGroup),
-    marqueeTextGroup: cleanGroupName(rawOverlay.marqueeTextGroup, base.liveOverlay.marqueeTextGroup),
-    greenClearMs: Math.round(clampNumber(rawOverlay.greenClearMs, base.liveOverlay.greenClearMs, 0, 30_000)),
-    restoreMarqueeOnIdle: boolOr(
-      rawOverlay.restoreMarqueeOnIdle,
-      base.liveOverlay.restoreMarqueeOnIdle ?? DEFAULT_LIVEOVERLAY_MAPPING.restoreMarqueeOnIdle,
-    ),
+    enabled: boolOr(rawOverlay.enabled, baseOverlay.enabled),
+    autoSessionPhase: boolOr(rawOverlay.autoSessionPhase, baseOverlay.autoSessionPhase),
+    redFlagTalkDelaySec: Math.round(clampNumber(rawOverlay.redFlagTalkDelaySec, baseOverlay.redFlagTalkDelaySec, 0, 300)),
+    autoPreraceCountdown: boolOr(rawOverlay.autoPreraceCountdown, baseOverlay.autoPreraceCountdown),
+    specLabel9x16: cleanOverrideText(rawOverlay.specLabel9x16, baseOverlay.specLabel9x16, 32),
+    weatherMinIntervalMs: Math.round(clampNumber(rawOverlay.weatherMinIntervalMs, baseOverlay.weatherMinIntervalMs, 1000, 120_000)),
+    sessionPhaseGroup: cleanGroupName(rawOverlay.sessionPhaseGroup, baseOverlay.sessionPhaseGroup),
+    raceFlagGroup: cleanGroupName(rawOverlay.raceFlagGroup, baseOverlay.raceFlagGroup),
+    eventBannerGroup: cleanGroupName(rawOverlay.eventBannerGroup, baseOverlay.eventBannerGroup),
+    trackMapGroup: cleanGroupName(rawOverlay.trackMapGroup, baseOverlay.trackMapGroup),
+    eventDetailTextGroup: cleanGroupName(rawOverlay.eventDetailTextGroup, baseOverlay.eventDetailTextGroup),
+    gpTitleTextGroup: cleanGroupName(rawOverlay.gpTitleTextGroup, baseOverlay.gpTitleTextGroup),
+    circuitTextGroup: cleanGroupName(rawOverlay.circuitTextGroup, baseOverlay.circuitTextGroup),
+    sessionNameTextGroup: cleanGroupName(rawOverlay.sessionNameTextGroup, baseOverlay.sessionNameTextGroup),
+    lapCounterTextGroup: cleanGroupName(rawOverlay.lapCounterTextGroup, baseOverlay.lapCounterTextGroup),
+    gpSession9x16TextGroup: cleanGroupName(rawOverlay.gpSession9x16TextGroup, baseOverlay.gpSession9x16TextGroup),
+    lapMeta9x16TextGroup: cleanGroupName(rawOverlay.lapMeta9x16TextGroup, baseOverlay.lapMeta9x16TextGroup),
+    trackTempTextGroup: cleanGroupName(rawOverlay.trackTempTextGroup, baseOverlay.trackTempTextGroup),
+    airTempTextGroup: cleanGroupName(rawOverlay.airTempTextGroup, baseOverlay.airTempTextGroup),
+    windHumidTextGroup: cleanGroupName(rawOverlay.windHumidTextGroup, baseOverlay.windHumidTextGroup),
+    rainRiskTextGroup: cleanGroupName(rawOverlay.rainRiskTextGroup, baseOverlay.rainRiskTextGroup),
+    drsZonesTextGroup: cleanGroupName(rawOverlay.drsZonesTextGroup, baseOverlay.drsZonesTextGroup),
+    preraceTitleTextGroup: cleanGroupName(rawOverlay.preraceTitleTextGroup, baseOverlay.preraceTitleTextGroup),
+    gpTitleOverride: cleanOverrideText(rawOverlay.gpTitleOverride, baseOverlay.gpTitleOverride),
+    circuitOverride: cleanOverrideText(rawOverlay.circuitOverride, baseOverlay.circuitOverride),
+    drsZonesOverride: cleanOverrideText(rawOverlay.drsZonesOverride, baseOverlay.drsZonesOverride, 40),
   }
 
   const baseAs = base.asItStands ?? DEFAULT_AS_IT_STANDS_CONFIG

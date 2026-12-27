@@ -21,40 +21,39 @@ import type {
   AlertPriority,
   DirectorAlert,
   F1DirectorConfig,
-  LiveOverlayFlagValue,
-  LiveOverlayLightValue,
+  RaceFlagValue,
+  SessionPhaseValue,
   TopicHealthEntry,
   TopicHealthMap,
   TopicStatus,
   TrackFlagState,
+  WatchalongOverlayTexts,
 } from './types.ts'
+import {
+  buildWatchalongTexts,
+  computeSuggestedSessionPhase,
+  convertWindMsToKph,
+  detectQualifyingPart,
+  extrapolateRemainingClock,
+  formatEventBannerDetail,
+  mapTrackFlagToRaceFlag,
+  normalizeSessionCode,
+} from './watchalong-2027.ts'
 
 export const DEFAULT_FASTEST_LAP_COOLDOWN_MS = 5_000
 export const DEFAULT_RAIN_COOLDOWN_MS = 300_000
-export const DEFAULT_BLUE_LIGHT_DURATION_MS = 5_000
-
-const HAZARD_FLAGS = new Set<TrackFlagState>([
-  'yellow',
-  'double_yellow',
-  'vsc',
-  'vsc_ending',
-  'sc',
-  'red',
-])
 
 export interface EventDetectorOptions {
   fastestLapCooldownMs?: number
   rainCooldownMs?: number
-  blueLightDurationMs?: number
 }
 
 export interface ClassifiedRaceControlMessage {
   kind: AlertKind
   priority: AlertPriority
-  isFormationLap?: boolean
-  isBlueFlag?: boolean
   isGreenPitExit?: boolean
   isChequered?: boolean
+  drsActive?: boolean
 }
 
 export interface FastestLapInfo {
@@ -66,16 +65,21 @@ export interface FastestLapInfo {
 
 export interface EventDetectionResult {
   trackFlag: TrackFlagState
-  liveOverlayFlag: LiveOverlayFlagValue
-  liveOverlayLight: LiveOverlayLightValue
+  raceFlag: RaceFlagValue
+  suggestedSessionPhase: SessionPhaseValue
   sessionName: string | null
   sessionType: string | null
+  qualifyingPart: string | null
   currentLap: number | null
   totalLaps: number | null
   clockRemaining: string | null
   rainfall: boolean
   trackTempC: string | null
   airTempC: string | null
+  windKph: number | null
+  humidityPct: number | null
+  drsActive: boolean | null
+  overlayTexts: WatchalongOverlayTexts
   fastestLap: FastestLapInfo | null
   topicHealth: TopicHealthMap
   alerts: DirectorAlert[]
@@ -483,18 +487,12 @@ export function classifyRaceControlMessage(
     return { kind: 'SAFETY_CAR', priority: 0 }
   }
 
-  // 4. Special Flag/Light markers
-  if (text.includes('FORMATION LAP')) {
-    return { kind: 'FLAG', priority: 3, isFormationLap: true }
-  }
+  // 4. Special Flag markers
   if (isChequeredRcMessage(msg)) {
     return { kind: 'FLAG', priority: 3, isChequered: true }
   }
   if (isGreenPitExitRcMessage(msg)) {
     return { kind: 'FLAG', priority: 3, isGreenPitExit: true }
-  }
-  if (flag === 'BLUE' || (category === 'FLAG' && text.includes('BLUE FLAG'))) {
-    return { kind: 'FLAG', priority: 3, isBlueFlag: true }
   }
 
   // 5. P1: Penalties (distinguish "PENALTY SERVED" / "NO PENALTY" from fresh penalties)
@@ -532,9 +530,14 @@ export function classifyRaceControlMessage(
     return { kind: 'TRACK_LIMITS', priority: 3 }
   }
 
-  // 8. P3: DRS
-  if (/\bDRS\b/.test(text)) {
-    return { kind: 'DRS', priority: 3 }
+  // 8. P3: DRS / 2026+ Overtake mode
+  if (/\bDRS\b/.test(text) || /\bOVERTAKE\s+(ENABLED|DISABLED)\b/.test(text)) {
+    const drsActive = /\b(DRS|OVERTAKE)\s+ENABLED\b/.test(text)
+      ? true
+      : /\b(DRS|OVERTAKE)\s+DISABLED\b/.test(text)
+        ? false
+        : undefined
+    return { kind: 'DRS', priority: 3, ...(drsActive !== undefined ? { drsActive } : {}) }
   }
 
   // 9. P2: Pit (checked after PENALTY, INVESTIGATION, TRACK_LIMITS, and GREEN LIGHT - PIT EXIT OPEN)
@@ -552,26 +555,6 @@ export function classifyRaceControlMessage(
 
   // 11. P3: Other RC messages
   return { kind: 'OTHER', priority: 3 }
-}
-
-function trackFlagToLiveOverlayFlag(trackFlag: TrackFlagState): LiveOverlayFlagValue {
-  switch (trackFlag) {
-    case 'clear':
-      return 'NONE'
-    case 'yellow':
-      return 'YELLOW'
-    case 'double_yellow':
-      return 'doubleYELLOW'
-    case 'vsc':
-    case 'vsc_ending':
-      return 'VSC'
-    case 'sc':
-      return 'SC'
-    case 'red':
-      return 'RED'
-    case 'chequered':
-      return 'Chequered Flag'
-  }
 }
 
 function makeRcDedupKey(key: string, msg: Record<string, unknown>): string {
@@ -592,9 +575,6 @@ function isAlertAllowedByFilters(
   classified: ClassifiedRaceControlMessage,
   filters: AlertFilterConfig,
 ): boolean {
-  if (classified.isBlueFlag) {
-    return filters.blueFlag
-  }
   switch (classified.kind) {
     case 'FASTEST_LAP':
       return filters.fastestLap
@@ -619,39 +599,11 @@ function isAlertAllowedByFilters(
   }
 }
 
-function isFormationClearRcMessage(msg: Record<string, unknown>): boolean {
-  const category = String(msg.Category ?? '').trim().toUpperCase()
-  const text = String(msg.Message ?? '').trim().toUpperCase()
-  if (text.includes('FORMATION LAP')) {
-    return false
-  }
-  if (isGreenPitExitRcMessage(msg) || isChequeredRcMessage(msg)) {
-    return true
-  }
-  if (category === 'SESSIONSTATUS') {
-    return true
-  }
-  return (
-    text.includes('STANDING START') ||
-    text.includes('ROLLING START') ||
-    text.includes('RACE START') ||
-    text.includes('SESSION STARTED') ||
-    text.includes('SESSION ABORTED') ||
-    text.includes('SESSION FINISHED') ||
-    text.includes('RED FLAG')
-  )
-}
-
 function isNoisySectorFlagAlert(msg: Record<string, unknown>, classified: ClassifiedRaceControlMessage): boolean {
   if (classified.kind !== 'FLAG') {
     return false
   }
-  if (
-    classified.isFormationLap ||
-    classified.isBlueFlag ||
-    classified.isGreenPitExit ||
-    classified.isChequered
-  ) {
+  if (classified.isGreenPitExit || classified.isChequered) {
     return false
   }
   const scope = String(msg.Scope ?? '').trim().toUpperCase()
@@ -704,12 +656,12 @@ function extractDriverFromMessage(
   teamName?: string
   teamColor?: string
 } {
-  const numMatch = /\bCAR\s+(\d{1,3})\b/i.exec(messageText)
+  const numMatch = /\bFOR\s+CAR\s+(\d{1,3})\b/i.exec(messageText) ?? /\bCAR\s+(\d{1,3})\b/i.exec(messageText)
   if (!numMatch || numMatch[1] === undefined) {
     return {}
   }
   const driverNumber = numMatch[1]
-  const tlaMatch = /\bCAR\s+\d{1,3}\s*\(([A-Z]{2,4})\)/i.exec(messageText)
+  const tlaMatch = new RegExp(`\\bCAR\\s+${driverNumber}\\s*\\(([A-Z]{2,4})\\)`, 'i').exec(messageText)
   const fallbackTla = tlaMatch?.[1]
 
   if (isRecord(driverList) && isRecord(driverList[driverNumber])) {
@@ -729,6 +681,30 @@ function extractDriverFromMessage(
     driverNumber,
     ...(fallbackTla ? { driverTla: fallbackTla } : {}),
   }
+}
+
+function extractAllDriverTlasFromMessage(
+  messageText: string,
+  driverList: unknown,
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const pattern = /\bCAR\s+(\d{1,3})(?:\s*\(([A-Z]{2,4})\))?/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(messageText)) !== null) {
+    const num = match[1]
+    if (!num) continue
+    let tla = match[2]?.toUpperCase()
+    if (!tla && isRecord(driverList) && isRecord(driverList[num])) {
+      const entry = driverList[num] as Record<string, unknown>
+      tla = nonEmptyString(entry.Tla)?.toUpperCase()
+    }
+    if (tla && !seen.has(tla)) {
+      seen.add(tla)
+      out.push(tla)
+    }
+  }
+  return out
 }
 
 interface FastestLapCandidate {
@@ -819,16 +795,13 @@ function collectOverallFastestCandidates(
 export class EventDetector {
   private readonly fastestLapCooldownMs: number
   private readonly rainCooldownMs: number
-  private readonly blueLightDurationMs: number
 
   private initialized = false
   private trackFlag: TrackFlagState = 'clear'
   private chequeredLatched = false
   private prevSessionStatus: string | null = null
-  private greenUntilMs: number | null = null
-
-  private liveOverlayLight: LiveOverlayLightValue = 'OFF'
-  private blueLightUntilMs: number | null = null
+  private redFlagSinceMs: number | null = null
+  private drsActive: boolean | null = null
 
   private seenRcKeys = new Set<string>()
   private seenFastestLapSignatures = new Set<string>()
@@ -839,13 +812,21 @@ export class EventDetector {
   private lastRainAlertAtMs: number | null = null
   private rainAlertSeq = 0
 
+  private lastSessionInfo: unknown = null
   private sessionName: string | null = null
   private sessionType: string | null = null
+  private qualifyingPart: string | null = null
   private currentLap: number | null = null
   private totalLaps: number | null = null
-  private clockRemaining: string | null = null
+  private clockRawRemaining: string | null = null
+  private clockUtc: string | null = null
+  private clockExtrapolating = false
+  private clockAnchorNowMs: number | null = null
   private trackTempC: string | null = null
   private airTempC: string | null = null
+  private windKph: number | null = null
+  private humidityPct: number | null = null
+  private hasWeatherData = false
   private topicHealth: TopicHealthMap = {}
 
   constructor(options?: EventDetectorOptions) {
@@ -857,10 +838,6 @@ export class EventDetector {
       options?.rainCooldownMs,
       DEFAULT_RAIN_COOLDOWN_MS,
     )
-    this.blueLightDurationMs = resolveNonNegativeMs(
-      options?.blueLightDurationMs,
-      DEFAULT_BLUE_LIGHT_DURATION_MS,
-    )
   }
 
   reset(): void {
@@ -868,9 +845,8 @@ export class EventDetector {
     this.trackFlag = 'clear'
     this.chequeredLatched = false
     this.prevSessionStatus = null
-    this.greenUntilMs = null
-    this.liveOverlayLight = 'OFF'
-    this.blueLightUntilMs = null
+    this.redFlagSinceMs = null
+    this.drsActive = null
     this.seenRcKeys.clear()
     this.seenFastestLapSignatures.clear()
     this.lastFastestAlertAtMs = null
@@ -878,13 +854,21 @@ export class EventDetector {
     this.prevRainfall = false
     this.lastRainAlertAtMs = null
     this.rainAlertSeq = 0
+    this.lastSessionInfo = null
     this.sessionName = null
     this.sessionType = null
+    this.qualifyingPart = null
     this.currentLap = null
     this.totalLaps = null
-    this.clockRemaining = null
+    this.clockRawRemaining = null
+    this.clockUtc = null
+    this.clockExtrapolating = false
+    this.clockAnchorNowMs = null
     this.trackTempC = null
     this.airTempC = null
+    this.windKph = null
+    this.humidityPct = null
+    this.hasWeatherData = false
     this.topicHealth = {}
   }
 
@@ -892,42 +876,61 @@ export class EventDetector {
     return config ?? DEFAULT_DIRECTOR_CONFIG
   }
 
-  private computeLiveOverlayFlag(nowMs: number): LiveOverlayFlagValue {
-    if (this.trackFlag === 'clear' && this.greenUntilMs !== null) {
-      if (nowMs >= this.greenUntilMs) {
-        this.greenUntilMs = null
-        return 'NONE'
-      }
-      return 'GREEN'
-    }
-    return trackFlagToLiveOverlayFlag(this.trackFlag)
-  }
-
-  private expireTimers(nowMs: number, filters: AlertFilterConfig): void {
-    if (this.trackFlag === 'clear' && this.greenUntilMs !== null && nowMs >= this.greenUntilMs) {
-      this.greenUntilMs = null
-    }
-    if (this.liveOverlayLight === 'BLUE') {
-      if (!filters.blueFlag || (this.blueLightUntilMs !== null && nowMs >= this.blueLightUntilMs)) {
-        this.blueLightUntilMs = null
-        this.liveOverlayLight = 'OFF'
-      }
-    }
-  }
-
-  private buildResult(nowMs: number, alerts: DirectorAlert[]): EventDetectionResult {
-    return {
+  private buildResult(
+    nowMs: number,
+    alerts: DirectorAlert[],
+    cfg: F1DirectorConfig,
+  ): EventDetectionResult {
+    const raceFlag = mapTrackFlagToRaceFlag(this.trackFlag)
+    const suggestedSessionPhase = computeSuggestedSessionPhase({
+      sessionStatus: this.prevSessionStatus,
       trackFlag: this.trackFlag,
-      liveOverlayFlag: this.computeLiveOverlayFlag(nowMs),
-      liveOverlayLight: this.liveOverlayLight,
-      sessionName: this.sessionName,
-      sessionType: this.sessionType,
+      redFlagSinceMs: this.redFlagSinceMs,
+      nowMs,
+      redFlagTalkDelaySec: cfg.liveOverlay.redFlagTalkDelaySec,
+    })
+    const liveClockRemaining = extrapolateRemainingClock({
+      remaining: this.clockRawRemaining,
+      utc: this.clockUtc,
+      extrapolating: this.clockExtrapolating,
+      anchorNowMs: this.clockAnchorNowMs,
+      nowMs,
+      delaySec: cfg.delaySec,
+    })
+    const overlayTexts = buildWatchalongTexts({
+      sessionInfo: this.lastSessionInfo,
+      qualifyingPart: this.qualifyingPart,
       currentLap: this.currentLap,
       totalLaps: this.totalLaps,
-      clockRemaining: this.clockRemaining,
+      clockRemaining: liveClockRemaining,
+      trackTempC: this.trackTempC,
+      airTempC: this.airTempC,
+      windKph: this.windKph,
+      humidityPct: this.humidityPct,
+      rainfall: this.prevRainfall,
+      drsActive: this.drsActive,
+      hasWeatherData: this.hasWeatherData,
+      mapping: cfg.liveOverlay,
+      nowMs,
+    })
+
+    return {
+      trackFlag: this.trackFlag,
+      raceFlag,
+      suggestedSessionPhase,
+      sessionName: this.sessionName,
+      sessionType: this.sessionType,
+      qualifyingPart: this.qualifyingPart,
+      currentLap: this.currentLap,
+      totalLaps: this.totalLaps,
+      clockRemaining: liveClockRemaining,
       rainfall: this.prevRainfall,
       trackTempC: this.trackTempC,
       airTempC: this.airTempC,
+      windKph: this.windKph,
+      humidityPct: this.humidityPct,
+      drsActive: this.drsActive,
+      overlayTexts,
       fastestLap: this.fastestLap ? { ...this.fastestLap } : null,
       topicHealth: { ...this.topicHealth },
       alerts,
@@ -936,13 +939,11 @@ export class EventDetector {
   }
 
   /**
-   * Advances time-dependent timers (`greenClearMs`, `blueLightDurationMs`) without new state.
+   * Advances time-dependent derived values (pre-race countdown, red flag talk timer).
    */
   tick(nowMs: number, config?: F1DirectorConfig): EventDetectionResult {
     const cfg = this.resolveConfig(config)
-    const filters = cfg.filters ?? DEFAULT_DIRECTOR_CONFIG.filters
-    this.expireTimers(nowMs, filters)
-    return this.buildResult(nowMs, [])
+    return this.buildResult(nowMs, [], cfg)
   }
 
   /**
@@ -955,17 +956,13 @@ export class EventDetector {
   ): EventDetectionResult {
     const cfg = this.resolveConfig(config)
     const filters = cfg.filters ?? DEFAULT_DIRECTOR_CONFIG.filters
-    const liveOverlayCfg = cfg.liveOverlay ?? DEFAULT_DIRECTOR_CONFIG.liveOverlay
-    const greenClearMs = resolveNonNegativeMs(
-      liveOverlayCfg.greenClearMs,
-      DEFAULT_DIRECTOR_CONFIG.liveOverlay.greenClearMs,
-    )
 
     const isFirstFrame = !this.initialized
     const alerts: DirectorAlert[] = []
 
     // 1. Update core metadata (all optional-safe)
     const sessionInfo = isRecord(state.SessionInfo) ? state.SessionInfo : null
+    this.lastSessionInfo = sessionInfo
     const meeting = sessionInfo && isRecord(sessionInfo.Meeting) ? sessionInfo.Meeting : null
     this.sessionName =
       nonEmptyString(sessionInfo?.Name) ??
@@ -973,17 +970,40 @@ export class EventDetector {
       null
     this.sessionType = nonEmptyString(sessionInfo?.Type) ?? null
 
+    const sessionCode = normalizeSessionCode(sessionInfo)
+    this.qualifyingPart = detectQualifyingPart({
+      sessionCode,
+      timingData: state.TimingData,
+      sessionData: state.SessionData,
+      raceControlMessages: state.RaceControlMessages,
+    })
+
     const lapCount = isRecord(state.LapCount) ? state.LapCount : null
-    const prevLap = this.currentLap
     this.currentLap = toFiniteNumber(lapCount?.CurrentLap)
     this.totalLaps = toFiniteNumber(lapCount?.TotalLaps)
 
     const extClock = isRecord(state.ExtrapolatedClock) ? state.ExtrapolatedClock : null
-    this.clockRemaining = nonEmptyString(extClock?.Remaining)
+    const nextClockRemaining = nonEmptyString(extClock?.Remaining)
+    const nextClockUtc = nonEmptyString(extClock?.Utc)
+    const nextClockExtrapolating = extClock?.Extrapolating === true
+    if (
+      nextClockRemaining !== this.clockRawRemaining ||
+      nextClockUtc !== this.clockUtc ||
+      nextClockExtrapolating !== this.clockExtrapolating
+    ) {
+      this.clockRawRemaining = nextClockRemaining
+      this.clockUtc = nextClockUtc
+      this.clockExtrapolating = nextClockExtrapolating
+      this.clockAnchorNowMs = nextClockRemaining !== null ? nowMs : null
+    }
 
     const weatherData = isRecord(state.WeatherData) ? state.WeatherData : null
+    this.hasWeatherData = weatherData !== null && Object.keys(weatherData).length > 0
     this.trackTempC = toStringOrNull(weatherData?.TrackTemp)
     this.airTempC = toStringOrNull(weatherData?.AirTemp)
+    this.windKph = convertWindMsToKph(weatherData?.WindSpeed)
+    const rawHumidity = toFiniteNumber(weatherData?.Humidity)
+    this.humidityPct = rawHumidity !== null ? Math.round(rawHumidity) : null
     const rainfall = parseRainfall(weatherData)
 
     const sessionStatusObj = isRecord(state.SessionStatus) ? state.SessionStatus : null
@@ -1026,20 +1046,12 @@ export class EventDetector {
       if (classified?.isGreenPitExit) {
         this.chequeredLatched = false
       }
+      if (classified?.drsActive !== undefined) {
+        this.drsActive = classified.drsActive
+      }
 
       if (isFirstFrame) {
         continue
-      }
-
-      // LIGHT state transitions (never emit 'START')
-      if (classified?.isFormationLap) {
-        this.liveOverlayLight = 'FORMATION LAP'
-        this.blueLightUntilMs = null
-      } else if (classified?.isBlueFlag && filters.blueFlag) {
-        this.liveOverlayLight = 'BLUE'
-        this.blueLightUntilMs = nowMs + this.blueLightDurationMs
-      } else if (this.liveOverlayLight === 'FORMATION LAP' && isFormationClearRcMessage(msg)) {
-        this.liveOverlayLight = 'OFF'
       }
 
       if (classified === null) {
@@ -1055,8 +1067,20 @@ export class EventDetector {
       const messageText = nonEmptyString(msg.Message) ?? formatAlertTitle(classified.kind, msg)
       const title = formatAlertTitle(classified.kind, msg)
       const driverMeta = extractDriverFromMessage(messageText, state.DriverList)
+      const allDriverTlas =
+        classified.kind === 'INVESTIGATION'
+          ? extractAllDriverTlasFromMessage(messageText, state.DriverList)
+          : driverMeta.driverTla
+            ? [driverMeta.driverTla]
+            : undefined
       const lap = toFiniteNumber(msg.Lap) ?? undefined
       const utc = nonEmptyString(msg.Utc) ?? undefined
+      const banner = formatEventBannerDetail({
+        kind: classified.kind,
+        body: messageText,
+        driverTla: driverMeta.driverTla,
+        driverTlas: allDriverTlas,
+      })
 
       alerts.push({
         id: `rc:${dedupKey}`,
@@ -1065,6 +1089,7 @@ export class EventDetector {
         title,
         body: messageText,
         marqueeText: `${title}: ${messageText}`,
+        ...banner,
         ...driverMeta,
         ...(lap !== undefined ? { lap } : {}),
         ...(utc !== undefined ? { utc } : {}),
@@ -1072,18 +1097,7 @@ export class EventDetector {
       })
     }
 
-    // 4. LIGHT clearing on SessionStatus transitions or lap advancement
-    if (!isFirstFrame && this.liveOverlayLight === 'FORMATION LAP') {
-      if (
-        (sessionStatus === 'Started' && this.prevSessionStatus !== 'Started') ||
-        (sessionStatus === 'Finished' && this.prevSessionStatus !== 'Finished') ||
-        (prevLap !== null && this.currentLap !== null && this.currentLap > prevLap)
-      ) {
-        this.liveOverlayLight = 'OFF'
-      }
-    }
-
-    // 5. TrackFlag state machine + GREEN clear timer
+    // 4. TrackFlag state machine + red flag duration tracking
     const prevTrackFlag = this.trackFlag
     const mappedFlag = mapTrackStatusToFlag(
       state.TrackStatus,
@@ -1109,22 +1123,16 @@ export class EventDetector {
       nextTrackFlag = mappedFlag
     }
 
-    if (isFirstFrame) {
-      this.trackFlag = nextTrackFlag
-      this.greenUntilMs = null
-    } else {
-      if (HAZARD_FLAGS.has(nextTrackFlag) || nextTrackFlag === 'chequered') {
-        this.greenUntilMs = null
-      } else if (HAZARD_FLAGS.has(prevTrackFlag) && nextTrackFlag === 'clear') {
-        this.greenUntilMs = greenClearMs > 0 ? nowMs + greenClearMs : null
-        if (this.liveOverlayLight === 'FORMATION LAP') {
-          this.liveOverlayLight = 'OFF'
-        }
+    if (nextTrackFlag === 'red') {
+      if (this.redFlagSinceMs === null) {
+        this.redFlagSinceMs = nowMs
       }
-      this.trackFlag = nextTrackFlag
+    } else {
+      this.redFlagSinceMs = null
     }
+    this.trackFlag = nextTrackFlag
 
-    // 6. WeatherData Rain hysteresis (emit RAIN P2 only on 0 -> 1 transition with cooldown)
+    // 5. WeatherData Rain hysteresis (emit RAIN P2 only on 0 -> 1 transition with cooldown)
     if (isFirstFrame) {
       this.prevRainfall = rainfall
     } else {
@@ -1135,6 +1143,10 @@ export class EventDetector {
         if (filters.rain && cooldownOk) {
           this.lastRainAlertAtMs = nowMs
           this.rainAlertSeq += 1
+          const banner = formatEventBannerDetail({
+            kind: 'RAIN',
+            body: 'Rainfall detected on track',
+          })
           alerts.push({
             id: `rain:${this.rainAlertSeq}`,
             kind: 'RAIN',
@@ -1142,6 +1154,7 @@ export class EventDetector {
             title: 'RAIN DETECTED',
             body: 'Rainfall detected on track',
             marqueeText: 'RAIN DETECTED ON TRACK',
+            ...banner,
             createdAtMs: nowMs,
           })
         }
@@ -1149,7 +1162,7 @@ export class EventDetector {
       this.prevRainfall = rainfall
     }
 
-    // 7. Fastest Lap Guard (optional TimingData; ignore Race Lap < 3; cooldown; Withheld safe)
+    // 6. Fastest Lap Guard (optional TimingData; ignore Race Lap < 3; cooldown; Withheld safe)
     const fastestCandidates = collectOverallFastestCandidates(
       state.TimingData,
       state.DriverList,
@@ -1204,6 +1217,12 @@ export class EventDetector {
                   teamColor = nonEmptyString(drv.TeamColour) ?? undefined
                 }
                 const lapLabel = lap !== null ? ` (Lap ${lap})` : ''
+                const banner = formatEventBannerDetail({
+                  kind: 'FASTEST_LAP',
+                  body: `${driverTla} ${lapTime}`,
+                  driverTla,
+                  lapTime,
+                })
                 alerts.push({
                   id: `fastest:${driverNumber}:${lapTime}`,
                   kind: 'FASTEST_LAP',
@@ -1211,6 +1230,7 @@ export class EventDetector {
                   title: 'FASTEST LAP',
                   body: `${driverTla} sets fastest lap ${lapTime}${lapLabel}`,
                   marqueeText: `FASTEST LAP: ${driverTla} ${lapTime}${lapLabel}`,
+                  ...banner,
                   driverNumber,
                   driverTla,
                   ...(teamName ? { teamName } : {}),
@@ -1225,11 +1245,10 @@ export class EventDetector {
       }
     }
 
-    // 8. Expire timers and finalize
-    this.expireTimers(nowMs, filters)
+    // 7. Finalize
     this.prevSessionStatus = sessionStatus
     this.initialized = true
 
-    return this.buildResult(nowMs, alerts)
+    return this.buildResult(nowMs, alerts, cfg)
   }
 }

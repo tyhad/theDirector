@@ -3,6 +3,21 @@
 All notable changes to `theDirector` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-27 (Tyhad Watchalong 2027 V2.4.1 Migration)
+
+### Changed
+- Migrated full `theDirector` output pipeline from legacy `F1_Portrait_2` (`FLAG` / `LIGHT` / `MID MARQUEE`) to `tyhad-watchalong-2027` (`watchalong-16x9` & `watchalong-9x16`):
+  - **4 Event States**: `SESSION_PHASE` (manual-first with optional `autoSessionPhase`), `RACE_FLAG` (`CLEAR`, `YELLOW`, `VSC`, `SC`, `RED`, `CHEQUERED`), `EVENT_BANNER` (`OFF`, `FASTEST LAP`, `PENALTY`, `INVESTIGATION`, `PIT WINDOW`, `WEATHER`), and `TRACK_MAP` (`ON`, `OFF`).
+  - **Auto-fed Data Texts**: 6 Race Control Bar groups (`GP_TITLE`, `CIRCUIT`, `SESSION_NAME`, `LAP_COUNTER`, `GP_SESSION_9X16`, `LAP_META_9X16`), 5 Track & Weather groups (`TRACK_TEMP`, `AIR_TEMP`, `WIND_HUMID` with m/s → KPH conversion, `RAIN_RISK` as `DRY // CLEAR` / `WET // RAIN`, `DRS_ZONES` supporting `DRS` & `OVERTAKE`), and `EVENT_DETAIL` (always POSTed before activating `EVENT_BANNER`), plus opt-in `PRERACE_TITLE` countdown (`autoPreraceCountdown: false` by default).
+  - Updated `DEFAULT_DIRECTOR_CONFIG.alertDisplayMs` to `8000`ms and removed unused `blueFlag` filter.
+  - Set `DEFAULT_AS_IT_STANDS_CONFIG.enabled = false` (hold for early season) and collapsed its UI card inside `<details>`.
+- Updated `public/control.html`, `public/control.js`, `public/f1-live-format.js`, and `public/styles.css` with 4-phase switcher, `TRACK_MAP` toggle, 6-flag manual backup, manual `EVENT_BANNER` trigger + Dismiss button, and 2027 overrides/settings.
+- Updated `scripts/dummy-race.mjs`, `docs/SPEC.md`, `docs/IDEA_POOL.md` (OBS WebSocket v5 `[Webcam-Race]`, external `RAIN_RISK` %, Section 4 `dataSlotBounds` widgets), `README.md`, and `director-config*.json`.
+
+### Added
+- Added pure formatter module `engine/watchalong-2027.ts` with 24-circuit lookup catalog, fallback normalization, inline rich-text formatting, wind m/s → KPH conversion, pre-race countdown helpers, **3-layer Qualifying part detection (`Q1`–`Q3` / `SQ1`–`SQ3`)**, **live Spoiler-Shield-compensated `ExtrapolatedClock` countdown**, and **Smart Broadcast Compactor (`<= 28` chars)** for FIA `PENALTY` and `INVESTIGATION` `EVENT_DETAIL` messages.
+- Added `tests/watchalong-2027.test.mjs` and updated `event-detector`, `liveoverlay-bridge`, `api`, `as-it-stands-bridge`, and `f1-live-format` test suites.
+
 ## [0.2.2] - 2026-12-07 (Stability, Connection Recovery, & Auto-Pruning Logging)
 
 ### Added

@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   formatAsItStandsStatus,
+  formatBannerBadge,
   formatDelayLabel,
   formatF1DashPill,
   formatFlagBadge,
   formatLapLabel,
-  formatLightBadge,
   formatLiveOverlayPill,
+  formatPhaseBadge,
   formatRelativeAge,
   formatReplayProgress,
   formatToTheFlagPill,
@@ -20,28 +21,35 @@ import { DirectorHub } from '../server/director-hub.ts'
 import { createDirectorApp } from '../server/index.ts'
 
 describe('public/f1-live-format.js', () => {
-  test('formats flags, lights, delay, lap, weather, age, and replay progress', () => {
+  test('formats flags, phases, banners, delay, lap, weather, age, and replay progress', () => {
     expect(formatFlagBadge('SC')).toEqual({
       label: 'Safety Car',
       short: 'SC',
       tone: 'orange',
       symbol: '◆',
     })
-    expect(formatFlagBadge('doubleYELLOW').label).toBe('Double Yellow')
+    expect(formatFlagBadge('CHEQUERED').label).toBe('Chequered Flag')
     expect(formatFlagBadge('UNKNOWN').label).toBe('Track Clear')
 
-    expect(formatLightBadge('FORMATION LAP').label).toBe('Formation Lap')
-    expect(formatLightBadge('OFF').label).toBe('Lights Off')
+    expect(formatPhaseBadge('RED FLAG TALK').label).toBe('RED FLAG TALK')
+    expect(formatPhaseBadge('PRE-RACE').label).toBe('PRE-RACE')
+    expect(formatBannerBadge('FASTEST LAP').label).toBe('FASTEST LAP')
+    expect(formatBannerBadge('OFF').label).toBe('OFF')
 
     expect(formatDelayLabel(25)).toBe('25.0s')
     expect(formatDelayLabel(-3)).toBe('0.0s')
 
     expect(formatLapLabel(34, 57, null)).toBe('Lap 34 / 57')
+    expect(formatLapLabel(0, 72, null)).toBe('Lap 0 / 72')
+    expect(formatLapLabel(0, 0, '14:22', 'Q1')).toBe('Q1 · 14:22')
+    expect(formatLapLabel(0, 0, null, 'Q2')).toBe('Q2')
     expect(formatLapLabel(null, null, '08:12')).toBe('Clock 08:12')
     expect(formatLapLabel(null, null, null)).toBe('Standby')
 
-    expect(formatWeatherLine('31.2', '23.0', true)).toBe('Rain on track · Track 31.2°C · Air 23.0°C')
-    expect(formatWeatherLine(null, null, false)).toBe('Dry track')
+    expect(formatWeatherLine('31.2', '23.0', true, 11, 48, '4 ACTIVE')).toBe(
+      'WET // RAIN · Track 31.2°C · Air 23.0°C · 11 KPH · 48% · DRS 4 ACTIVE',
+    )
+    expect(formatWeatherLine(null, null, false)).toBe('DRY // CLEAR')
 
     expect(formatRelativeAge(100_000, 112_400)).toBe('12s ago')
     expect(formatRelativeAge(100_000, 225_000)).toBe('2m 05s ago')
@@ -89,7 +97,7 @@ describe('public/f1-live-format.js', () => {
 
   test('formats to-the-flag status pill and As It Stands subtitle', () => {
     expect(formatToTheFlagPill(null).text).toBe('to-the-flag: Standby')
-    expect(formatToTheFlagPill({ enabled: false }).text).toBe('to-the-flag: Disabled')
+    expect(formatToTheFlagPill({ enabled: false }).text).toBe('to-the-flag: Hold')
     expect(formatToTheFlagPill({ enabled: true, withheld: true }).tone).toBe('yellow')
     expect(formatToTheFlagPill({ enabled: true, reachable: true, computeCount: 4 })).toEqual({
       text: 'to-the-flag: OK (4)',

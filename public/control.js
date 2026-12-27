@@ -6,12 +6,13 @@
 
 import {
   formatAsItStandsStatus,
+  formatBannerBadge,
   formatDelayLabel,
   formatF1DashPill,
   formatFlagBadge,
   formatLapLabel,
-  formatLightBadge,
   formatLiveOverlayPill,
+  formatPhaseBadge,
   formatRelativeAge,
   formatReplayProgress,
   formatToTheFlagPill,
@@ -89,12 +90,13 @@ async function postApi(path, body) {
 }
 
 function renderLiveSnapshot(live, health) {
-  const flagInfo = formatFlagBadge(live.liveOverlayFlag)
-  const lightInfo = formatLightBadge(live.liveOverlayLight)
+  const flagInfo = formatFlagBadge(live.raceFlag)
+  const phaseInfo = formatPhaseBadge(live.sessionPhase)
+  const bannerInfo = formatBannerBadge(live.eventBanner)
 
   const sessionText = [
-    live.sessionName || 'No active session',
-    formatLapLabel(live.currentLap, live.totalLaps, live.clockRemaining),
+    live.overlayTexts?.sessionName || live.sessionName || 'No active session',
+    formatLapLabel(live.currentLap, live.totalLaps, live.clockRemaining, live.qualifyingPart),
   ].join(' · ')
   el('session-meta').textContent = sessionText
 
@@ -126,12 +128,55 @@ function renderLiveSnapshot(live, health) {
   banner.className = `live-banner tone-${flagInfo.tone}`
   el('flag-label').textContent = `${flagInfo.symbol} ${flagInfo.label}`
 
-  const lightPill = el('light-pill')
-  lightPill.textContent = lightInfo.label
-  lightPill.className = `pill ${lightInfo.tone}`
+  const phasePill = el('phase-pill')
+  phasePill.textContent = phaseInfo.label
+  phasePill.className = `pill ${phaseInfo.tone}`
 
-  el('lap-pill').textContent = formatLapLabel(live.currentLap, live.totalLaps, live.clockRemaining)
-  el('weather-line').textContent = formatWeatherLine(live.trackTempC, live.airTempC, live.rainfall)
+  const trackMapPill = el('trackmap-pill')
+  trackMapPill.textContent = live.trackMap === 'OFF' ? 'MAP OFF' : 'MAP ON'
+  trackMapPill.className = live.trackMap === 'OFF' ? 'pill' : 'pill accent'
+
+  el('lap-pill').textContent = formatLapLabel(
+    live.currentLap,
+    live.totalLaps,
+    live.clockRemaining,
+    live.qualifyingPart,
+  )
+  el('weather-line').textContent = formatWeatherLine(
+    live.trackTempC,
+    live.airTempC,
+    live.rainfall,
+    live.windKph,
+    live.humidityPct,
+    live.overlayTexts?.drsZones || null,
+  )
+
+  const rcMetaLine = el('rc-meta-line')
+  const rcParts = [
+    live.overlayTexts?.gpTitle,
+    live.overlayTexts?.circuit,
+    live.overlayTexts?.sessionName,
+  ].filter(Boolean)
+  rcMetaLine.textContent =
+    rcParts.length > 0
+      ? rcParts.join(' · ')
+      : 'Waiting for SessionInfo (GP_TITLE · CIRCUIT · SESSION_NAME)'
+
+  for (const btn of document.querySelectorAll('[data-phase]')) {
+    const p = btn.getAttribute('data-phase')
+    btn.className = `btn sm${p === live.sessionPhase ? ' active' : ''}`
+  }
+  const suggestionEl = el('phase-suggestion')
+  if (live.suggestedSessionPhase && live.suggestedSessionPhase !== live.sessionPhase) {
+    suggestionEl.textContent = `Suggested: ${live.suggestedSessionPhase}`
+  } else {
+    suggestionEl.textContent = 'Manual phase control'
+  }
+
+  for (const btn of document.querySelectorAll('[data-trackmap]')) {
+    const v = btn.getAttribute('data-trackmap')
+    btn.className = `btn sm${v === live.trackMap ? ' active' : ''}`
+  }
 
   const fastestPill = el('fastest-pill')
   if (live.fastestLap) {
@@ -142,15 +187,16 @@ function renderLiveSnapshot(live, health) {
   }
 
   const alertBox = el('alert-box')
-  const isShowing = live.alert?.state === 'showing' && live.alert?.alert
+  const isShowing = live.eventBanner && live.eventBanner !== 'OFF'
   alertBox.className = `alert-box${isShowing ? ' showing' : ''}`
   el('alert-queue-count').textContent = `Queue: ${live.alert?.queueLength ?? 0}`
+  el('btn-dismiss-banner').hidden = !isShowing
   if (isShowing) {
-    el('alert-title').textContent = `MID MARQUEE · ${live.alert.alert.title}`
-    el('alert-body').textContent = live.alert.alert.marqueeText || live.alert.alert.body
+    el('alert-title').textContent = `EVENT_BANNER · ${bannerInfo.label}`
+    el('alert-body').textContent = live.eventDetail || live.alert?.alert?.body || bannerInfo.label
   } else {
-    el('alert-title').textContent = 'MID MARQUEE · Idle'
-    el('alert-body').textContent = 'No active FIA / Fastest Lap alert.'
+    el('alert-title').textContent = 'EVENT_BANNER · OFF'
+    el('alert-body').textContent = 'No active Event Banner alert.'
   }
 
   el('btn-mode-auto').className = `btn${live.mode === 'auto' ? ' primary' : ''}`
@@ -264,22 +310,33 @@ function hydrateConfigForm(cfg) {
   el('flt-investigations').checked = Boolean(cfg.filters?.investigations)
   el('flt-trackLimits').checked = Boolean(cfg.filters?.trackLimits)
   el('flt-pitStops').checked = Boolean(cfg.filters?.pitStops)
-  el('flt-blueFlag').checked = Boolean(cfg.filters?.blueFlag)
 
   el('cfg-lo-enabled').checked = Boolean(cfg.liveOverlay?.enabled)
-  el('cfg-lo-restore').checked = Boolean(cfg.liveOverlay?.restoreMarqueeOnIdle)
-  el('cfg-ais-enabled').checked = cfg.asItStands?.enabled !== false
+  el('cfg-auto-phase').checked = Boolean(cfg.liveOverlay?.autoSessionPhase)
+  el('cfg-auto-countdown').checked = Boolean(cfg.liveOverlay?.autoPreraceCountdown)
+  el('cfg-ais-enabled').checked = Boolean(cfg.asItStands?.enabled)
   el('cfg-ais-push-title').checked = Boolean(cfg.asItStands?.pushTitleText)
   el('cfg-podium-enabled').checked = cfg.podium?.enabled !== false
   el('cfg-podium-sprint').checked = cfg.podium?.includeSprint !== false
+
   el('cfg-f1dash-url').value = cfg.f1DashUrl || ''
   el('cfg-lo-url').value = cfg.liveOverlayUrl || ''
+  el('cfg-alert-ms').value = String(cfg.alertDisplayMs ?? 8000)
+  el('cfg-weather-ms').value = String(cfg.liveOverlay?.weatherMinIntervalMs ?? 30000)
+  el('cfg-redtalk-sec').value = String(cfg.liveOverlay?.redFlagTalkDelaySec ?? 30)
+  el('cfg-spec-label').value = cfg.liveOverlay?.specLabel9x16 ?? 'SPEC 2027'
+  el('cfg-gp-override').value = cfg.liveOverlay?.gpTitleOverride || ''
+  el('cfg-circuit-override').value = cfg.liveOverlay?.circuitOverride || ''
+  el('cfg-drs-override').value = cfg.liveOverlay?.drsZonesOverride || ''
+
+  el('cfg-phase-group').value = cfg.liveOverlay?.sessionPhaseGroup || 'SESSION_PHASE'
+  el('cfg-flag-group').value = cfg.liveOverlay?.raceFlagGroup || 'RACE_FLAG'
+  el('cfg-banner-group').value = cfg.liveOverlay?.eventBannerGroup || 'EVENT_BANNER'
+  el('cfg-trackmap-group').value = cfg.liveOverlay?.trackMapGroup || 'TRACK_MAP'
+  el('cfg-detail-group').value = cfg.liveOverlay?.eventDetailTextGroup || 'EVENT_DETAIL'
+
   el('cfg-ttf-url').value = cfg.asItStands?.toTheFlagUrl || 'http://127.0.0.1:3100'
   el('cfg-ais-max-rows').value = String(cfg.asItStands?.maxRows ?? 10)
-  el('cfg-flag-group').value = cfg.liveOverlay?.flagEventGroup || 'FLAG'
-  el('cfg-light-group').value = cfg.liveOverlay?.lightEventGroup || 'LIGHT'
-  el('cfg-marquee-group').value = cfg.liveOverlay?.marqueeTextGroup || 'MID MARQUEE'
-  el('cfg-green-ms').value = String(cfg.liveOverlay?.greenClearMs ?? 4000)
   el('cfg-ais-wdc-group').value = cfg.asItStands?.wdcTextGroup || 'LIVE WDC'
   el('cfg-ais-wcc-group').value = cfg.asItStands?.wccTextGroup || 'LIVE WCC'
   el('cfg-ais-title-group').value = cfg.asItStands?.titleTextGroup || 'LIVE TITLE'
@@ -341,7 +398,13 @@ function bindEvents() {
 
   el('btn-force-clear').addEventListener('click', async () => {
     await postApi('/api/override', { forceClear: true })
-    showToast('FORCE CLEAR sent (FLAG=NONE, LIGHT=OFF)')
+    showToast('FORCE CLEAR sent (RACE_FLAG=CLEAR, EVENT_BANNER=OFF)')
+    await pollOnce()
+  })
+
+  el('btn-dismiss-banner').addEventListener('click', async () => {
+    await postApi('/api/override', { dismissBanner: true })
+    showToast('Event Banner dismissed')
     await pollOnce()
   })
 
@@ -386,23 +449,42 @@ function bindEvents() {
     })
   }
 
-  for (const btn of document.querySelectorAll('[data-flag]')) {
+  for (const btn of document.querySelectorAll('[data-phase]')) {
     btn.addEventListener('click', async () => {
-      const flag = btn.getAttribute('data-flag')
-      await postApi('/api/override', { mode: 'manual', forcedFlag: flag })
-      showToast(`Manual FLAG -> ${flag}`)
+      const sessionPhase = btn.getAttribute('data-phase')
+      await postApi('/api/override', { sessionPhase })
+      el('cfg-auto-phase').checked = false
+      showToast(`SESSION_PHASE -> ${sessionPhase}`)
       await pollOnce()
     })
   }
 
-  for (const btn of document.querySelectorAll('[data-light]')) {
+  for (const btn of document.querySelectorAll('[data-trackmap]')) {
     btn.addEventListener('click', async () => {
-      const light = btn.getAttribute('data-light')
-      await postApi('/api/override', { mode: 'manual', forcedLight: light })
-      showToast(`Manual LIGHT -> ${light}`)
+      const trackMap = btn.getAttribute('data-trackmap')
+      await postApi('/api/override', { trackMap })
+      showToast(`TRACK_MAP -> ${trackMap}`)
       await pollOnce()
     })
   }
+
+  for (const btn of document.querySelectorAll('[data-flag]')) {
+    btn.addEventListener('click', async () => {
+      const flag = btn.getAttribute('data-flag')
+      await postApi('/api/override', { mode: 'manual', forcedFlag: flag })
+      showToast(`Manual RACE_FLAG -> ${flag}`)
+      await pollOnce()
+    })
+  }
+
+  el('btn-send-banner').addEventListener('click', async () => {
+    const banner = el('manual-banner-type').value
+    const detailInput = el('manual-banner-detail')
+    const detail = detailInput.value.trim() || banner
+    await postApi('/api/override', { triggerBanner: { banner, detail } })
+    showToast(`EVENT_BANNER -> ${banner}`)
+    await pollOnce()
+  })
 
   el('btn-replay-start').addEventListener('click', async () => {
     const fixture = el('replay-fixture').value
@@ -487,6 +569,7 @@ function bindEvents() {
     const patch = {
       f1DashUrl: el('cfg-f1dash-url').value.trim(),
       liveOverlayUrl: el('cfg-lo-url').value.trim(),
+      alertDisplayMs: Number(el('cfg-alert-ms').value || 8000),
       filters: {
         fastestLap: el('flt-fastestLap').checked,
         rain: el('flt-rain').checked,
@@ -495,15 +578,22 @@ function bindEvents() {
         investigations: el('flt-investigations').checked,
         trackLimits: el('flt-trackLimits').checked,
         pitStops: el('flt-pitStops').checked,
-        blueFlag: el('flt-blueFlag').checked,
       },
       liveOverlay: {
         enabled: el('cfg-lo-enabled').checked,
-        restoreMarqueeOnIdle: el('cfg-lo-restore').checked,
-        flagEventGroup: el('cfg-flag-group').value.trim(),
-        lightEventGroup: el('cfg-light-group').value.trim(),
-        marqueeTextGroup: el('cfg-marquee-group').value.trim(),
-        greenClearMs: Number(el('cfg-green-ms').value || 4000),
+        autoSessionPhase: el('cfg-auto-phase').checked,
+        autoPreraceCountdown: el('cfg-auto-countdown').checked,
+        weatherMinIntervalMs: Number(el('cfg-weather-ms').value || 30000),
+        redFlagTalkDelaySec: Number(el('cfg-redtalk-sec').value || 30),
+        specLabel9x16: el('cfg-spec-label').value.trim(),
+        gpTitleOverride: el('cfg-gp-override').value.trim(),
+        circuitOverride: el('cfg-circuit-override').value.trim(),
+        drsZonesOverride: el('cfg-drs-override').value.trim(),
+        sessionPhaseGroup: el('cfg-phase-group').value.trim(),
+        raceFlagGroup: el('cfg-flag-group').value.trim(),
+        eventBannerGroup: el('cfg-banner-group').value.trim(),
+        trackMapGroup: el('cfg-trackmap-group').value.trim(),
+        eventDetailTextGroup: el('cfg-detail-group').value.trim(),
       },
       asItStands: {
         enabled: el('cfg-ais-enabled').checked,

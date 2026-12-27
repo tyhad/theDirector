@@ -1,22 +1,23 @@
 # `theDirector`
 
-Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that ingests unauthenticated public F1 live timing from `F1 Dash`, applies a server-side **Spoiler Shield** delay buffer, and automatically drives `LiveOverlay` (`F1_Portrait_2` — `FLAG`, `LIGHT`, and `MID MARQUEE`) with **0 extra OBS Browser Sources**.
+Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that ingests unauthenticated public F1 live timing from `F1 Dash`, applies a server-side **Spoiler Shield** delay buffer, and automatically drives `LiveOverlay` collection **`tyhad-watchalong-2027` (V2.4.1)** (`watchalong-16x9` & `watchalong-9x16`) with **0 extra OBS Browser Sources**.
 
-## Status — `v0.2.2` (MVP + Phase L + Tebak Podium + Stability)
-- **Phase D0** *(complete)*: Repo foundation, No-F1TV live probe, contracts, and 2026 replay fixtures.
-- **Phase D1** *(complete)*: Core pure engine (`engine/`: `merger`, `delay-buffer`, `event-detector`, `alert-queue`) + unit and 2026 replay tests.
-- **Phase D2** *(complete)*: Elysia server (`:3200`), F1 Dash SSE client, offline replay loader, edge-triggered `LiveOverlay` driver (`FLAG`/`LIGHT`/`MID MARQUEE`), LAN write-token guard, and `dummy-race` dry-run script.
-- **Phase D3** *(complete)*: Mobile-friendly offline Director Control Panel (`/`) with Spoiler Shield sync, Master Switch (`AUTO / PAUSE / FORCE CLEAR`), Topic Health monitor, Manual Backup, and 2026 Replay Player.
-- **Phase L** *(complete)*: Live **"As It Stands"** WDC/WCC integration — feeds Spoiler-Shield-delayed running order into `to-the-flag` (`:3100`, 100% in-memory) and pushes aligned Top-10 `LIVE WDC`, `LIVE WCC`, and optional `LIVE TITLE` text groups to `LiveOverlay` (`F1_Portrait_2`) with zero F1TV auth.
-- **Tebak Podium F1 & Reliability** *(complete)*: Pure No-F1TV auto-lifecycle (`engine/podium-lifecycle.ts`, `server/podium-bridge.ts`: H-5m `open` → `lock` → `resolve`), 10s downstream health probes + auto-resync, 1-click **`↻ Reconnect`** (`POST /api/reconnect`), `F1 Dash: Stale` detection, and auto-pruning daily logs (`logs/director-YYYY-MM-DD.log`, 14-day retention, 2MB/day cap).
+## Status — `v0.3.0` (Tyhad Watchalong 2027 V2.4.1 Migration)
+- **Tyhad Watchalong 2027 (V2.4.1)** *(complete)*: Full migration from `F1_Portrait_2` to `tyhad-watchalong-2027`:
+  - 4 Event States: `SESSION_PHASE` (manual-first + optional auto), `RACE_FLAG` (full auto via Spoiler Shield), `EVENT_BANNER` (paired with `EVENT_DETAIL`, 8s display, `EVENT_DETAIL` always pushed first), `TRACK_MAP` (manual toggle).
+  - 12 Auto-fed Data Texts: 6 Race Control Bar (`GP_TITLE`, `CIRCUIT`, `SESSION_NAME`, `LAP_COUNTER`, `GP_SESSION_9X16`, `LAP_META_9X16`), 5 Track & Weather (`TRACK_TEMP`, `AIR_TEMP`, `WIND_HUMID` m/s→KPH, `RAIN_RISK` `DRY // CLEAR` / `WET // RAIN`, `DRS_ZONES`), and `EVENT_DETAIL`, plus opt-in `PRERACE_TITLE` countdown.
+  - 14 Editorial Phase Cards & `CHAT RADIO` remain 100% untouched in LiveOverlay.
+- **Tebak Podium F1 & Reliability** *(complete)*: Pure No-F1TV auto-lifecycle (`open` → `lock` → `resolve`), 10s downstream health probes + auto-resync, 1-click **`↻ Reconnect`** (`POST /api/reconnect`), `F1 Dash: Stale` detection, and auto-pruning daily logs (`logs/director-YYYY-MM-DD.log`, 14-day retention, 2MB/day cap).
+- **Live "As It Stands" (`to-the-flag`)** *(hold)*: Code intact, default `enabled: false` for early season (enable anytime inside Settings / collapsed drawer).
+- **Phases D0–D3** *(complete)*: Repo foundation, pure engine (`merger`, `delay-buffer`, `event-detector`, `alert-queue`, `watchalong-2027`), Elysia API (`:3200`), offline replay loader, and mobile-friendly Control Panel (`/`).
 
 ---
 
 ## Live Watchalong SOP (Startup Order)
 
 1. **Start `F1 Dash`** (`realtime` on `http://127.0.0.1:4000`, no F1TV login needed).
-2. **Start `LiveOverlay`** (`http://127.0.0.1:3000`, scene `F1_Portrait_2` loaded in OBS).
-3. *(Optional, for Live WDC/WCC)* **Start `to-the-flag`** (`http://127.0.0.1:3100`; configure `TO_THE_FLAG_URL` and optional `TTF_WRITE_TOKEN` in `.env` — see [`docs/PHASE_L.md`](./docs/PHASE_L.md)).
+2. **Start `LiveOverlay`** (`http://127.0.0.1:3000`, collection `tyhad-watchalong-2027` loaded in OBS).
+3. *(Optional, currently on hold)* **Start `to-the-flag`** (`http://127.0.0.1:3100`; enable `As It Stands` in Settings when ready — see [`docs/PHASE_L.md`](./docs/PHASE_L.md)).
 4. **Start `theDirector`**:
    ```powershell
    bun run start
@@ -27,7 +28,7 @@ Standalone **Formula 1 Auto-Director** (`Bun + TypeScript + ElysiaJS`) that inge
 6. **Calibrate Spoiler Shield (once per race)**:
    - When you see a Yellow Flag / SC / Lap change on your TV broadcast, tap **Sync ke Event Terakhir** (or tap **Sync** on that row in *Recent Events*) to lock `delaySec` accurately so overlays never spoil your viewers.
 7. **Emergency Fallback**:
-   - Tap **FORCE CLEAR** anytime to immediately push `FLAG=NONE`, `LIGHT=OFF`, and restore `MID MARQUEE`.
+   - Tap **FORCE CLEAR** anytime to immediately push `RACE_FLAG=CLEAR` and `EVENT_BANNER=OFF` (leaves `SESSION_PHASE` and `TRACK_MAP` untouched).
 
 ---
 
@@ -56,7 +57,7 @@ bun run build-fixture  # Build 2026 SSE replay fixtures from free OpenF1 data
 ```
 
 ## Architecture & Documentation
-- [`engine/`](./engine/) — Pure TypeScript core (`types.ts`, `merger.ts`, `delay-buffer.ts`, `event-detector.ts`, `alert-queue.ts`, `live-order.ts`, `podium-lifecycle.ts`)
+- [`engine/`](./engine/) — Pure TypeScript core (`types.ts`, `merger.ts`, `delay-buffer.ts`, `event-detector.ts`, `watchalong-2027.ts`, `alert-queue.ts`, `live-order.ts`, `podium-lifecycle.ts`)
 - [`server/`](./server/) — `config-store.ts`, `sse-client.ts`, `replay-loader.ts`, `liveoverlay-bridge.ts`, `as-it-stands-bridge.ts`, `podium-bridge.ts`, `error-log.ts`, `director-hub.ts`, `index.ts`
 - [`public/`](./public/) — `control.html`, `control.js`, `f1-live-format.js`, `styles.css` (zero CDN, strict `textContent`)
 - [`AGENTS.md`](./AGENTS.md) — Repo hard rules & 100% Gemini model/swarm policy

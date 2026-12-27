@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Dry-run synthetic race script for testing theDirector + LiveOverlay F1_Portrait_2.
+ * Dry-run synthetic race script for testing theDirector + LiveOverlay
+ * Tyhad Watchalong 2027 (V2.4.1).
  *
  * Usage:
  *   bun run dummy-race
@@ -34,19 +35,28 @@ function buildSteps(runId) {
   const iso = (secOffset) => new Date(Date.now() + secOffset * 1000).toISOString()
   return [
     {
-      label: '1. Initial Race Session + 2026 Drivers',
+      label: '1. Initial Australian GP Race + Weather + 2027 Grid',
       event: 'initial',
       data: {
-        SessionInfo: { Type: 'Race', Name: 'Dummy Grand Prix' },
+        SessionInfo: {
+          Type: 'Race',
+          Name: 'Race',
+          StartDate: iso(300),
+          GmtOffset: '+00:00',
+          Meeting: {
+            Name: 'Australian Grand Prix',
+            Location: 'Melbourne',
+            Circuit: { ShortName: 'Albert Park' },
+          },
+        },
         SessionStatus: { Status: 'Inactive' },
         TrackStatus: { Status: '1', Message: 'AllClear' },
-        LapCount: { CurrentLap: 0, TotalLaps: 57 },
-        WeatherData: { AirTemp: '24.5', TrackTemp: '36.2', Rainfall: '0' },
+        LapCount: { CurrentLap: 0, TotalLaps: 58 },
+        WeatherData: { AirTemp: '23.1', TrackTemp: '37.4', WindSpeed: '3.1', Humidity: '48', Rainfall: '0' },
         DriverList: {
           '1': { RacingNumber: '1', Tla: 'NOR', TeamName: 'McLaren', TeamColour: 'FF8000' },
           '3': { RacingNumber: '3', Tla: 'VER', TeamName: 'Red Bull Racing', TeamColour: '3671C6' },
           '12': { RacingNumber: '12', Tla: 'ANT', TeamName: 'Mercedes', TeamColour: '27F4D2' },
-          '14': { RacingNumber: '14', Tla: 'ALO', TeamName: 'Aston Martin', TeamColour: '229971' },
           '16': { RacingNumber: '16', Tla: 'LEC', TeamName: 'Ferrari', TeamColour: 'E8002D' },
           '44': { RacingNumber: '44', Tla: 'HAM', TeamName: 'Ferrari', TeamColour: 'E8002D' },
         },
@@ -55,47 +65,48 @@ function buildSteps(runId) {
       },
     },
     {
-      label: '2. Formation Lap (LIGHT: FORMATION LAP)',
+      label: '2. Race Started / Lap 1',
       event: 'update',
       data: {
+        SessionStatus: { Status: 'Started' },
+        LapCount: { CurrentLap: 1, TotalLaps: 58 },
+      },
+    },
+    {
+      label: '3. DRS Enabled (4 ACTIVE)',
+      event: 'update',
+      data: {
+        LapCount: { CurrentLap: 2, TotalLaps: 58 },
         RaceControlMessages: {
           Messages: {
             [`${runId}_1`]: {
               Utc: iso(1),
-              Lap: 0,
+              Lap: 2,
               Category: 'Other',
-              Message: 'FORMATION LAP STARTED',
+              Message: 'DRS ENABLED',
             },
           },
         },
       },
     },
     {
-      label: '3. Race Started / Lap 1 (LIGHT: OFF)',
+      label: '4. Lap 4 Fastest Lap (EVENT_BANNER: FASTEST LAP)',
       event: 'update',
       data: {
-        SessionStatus: { Status: 'Started' },
-        LapCount: { CurrentLap: 1, TotalLaps: 57 },
-      },
-    },
-    {
-      label: '4. Lap 4 Fastest Lap (ANT 1:21.345)',
-      event: 'update',
-      data: {
-        LapCount: { CurrentLap: 4, TotalLaps: 57 },
+        LapCount: { CurrentLap: 4, TotalLaps: 58 },
         TimingData: {
           Lines: {
-            '12': {
-              RacingNumber: '12',
+            '3': {
+              RacingNumber: '3',
               NumberOfLaps: 4,
-              LastLapTime: { Value: '1:21.345', OverallFastest: true },
+              LastLapTime: { Value: '1:18.412', OverallFastest: true },
             },
           },
         },
       },
     },
     {
-      label: '5. Yellow Flag (FLAG: YELLOW)',
+      label: '5. Yellow Flag (RACE_FLAG: YELLOW)',
       event: 'update',
       data: {
         TrackStatus: { Status: '2', Message: 'Yellow' },
@@ -115,27 +126,24 @@ function buildSteps(runId) {
       },
     },
     {
-      label: '6. Double Yellow (FLAG: doubleYELLOW)',
+      label: '6. VSC Deployed (RACE_FLAG: VSC)',
       event: 'update',
       data: {
-        TrackStatus: { Status: '2', Message: 'Yellow' },
+        TrackStatus: { Status: '6', Message: 'VSCDeployed' },
         RaceControlMessages: {
           Messages: {
             [`${runId}_3`]: {
               Utc: iso(3),
-              Lap: 5,
-              Category: 'Flag',
-              Flag: 'DOUBLE YELLOW',
-              Scope: 'Sector',
-              Sector: 2,
-              Message: 'DOUBLE YELLOW IN TRACK SECTOR 2',
+              Lap: 6,
+              Category: 'SafetyCar',
+              Message: 'VSC DEPLOYED',
             },
           },
         },
       },
     },
     {
-      label: '7. Safety Car Deployed (FLAG: SC)',
+      label: '7. Safety Car Deployed (RACE_FLAG: SC)',
       event: 'update',
       data: {
         TrackStatus: { Status: '4', Message: 'SCDeployed' },
@@ -143,7 +151,7 @@ function buildSteps(runId) {
           Messages: {
             [`${runId}_4`]: {
               Utc: iso(4),
-              Lap: 6,
+              Lap: 7,
               Category: 'SafetyCar',
               Message: 'SAFETY CAR DEPLOYED',
             },
@@ -152,31 +160,47 @@ function buildSteps(runId) {
       },
     },
     {
-      label: '8. FIA Penalty +5s (VER -> MID MARQUEE)',
+      label: '8. Stewards Penalty +5s (EVENT_BANNER: PENALTY)',
       event: 'update',
       data: {
         RaceControlMessages: {
           Messages: {
             [`${runId}_5`]: {
               Utc: iso(5),
-              Lap: 7,
+              Lap: 8,
               Category: 'Other',
-              Message: 'FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR 3 (VER) - LEAVING THE TRACK',
+              Message: 'FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR 44 (HAM) - TRACK LIMITS',
             },
           },
         },
       },
     },
     {
-      label: '9. Track Clear Restart (FLAG: GREEN -> auto NONE)',
+      label: '9. Under Investigation (EVENT_BANNER: INVESTIGATION)',
       event: 'update',
       data: {
-        TrackStatus: { Status: '1', Message: 'AllClear' },
         RaceControlMessages: {
           Messages: {
             [`${runId}_6`]: {
               Utc: iso(6),
               Lap: 9,
+              Category: 'Other',
+              Message: 'FIA STEWARDS: TURN 1 INCIDENT INVOLVING CAR 16 (LEC) UNDER INVESTIGATION',
+            },
+          },
+        },
+      },
+    },
+    {
+      label: '10. Track Clear Restart (RACE_FLAG: CLEAR)',
+      event: 'update',
+      data: {
+        TrackStatus: { Status: '1', Message: 'AllClear' },
+        RaceControlMessages: {
+          Messages: {
+            [`${runId}_7`]: {
+              Utc: iso(7),
+              Lap: 11,
               Category: 'Flag',
               Flag: 'CLEAR',
               Scope: 'Track',
@@ -187,21 +211,21 @@ function buildSteps(runId) {
       },
     },
     {
-      label: '10. Rain Detected (RAIN ALERT)',
+      label: '11. Rain Detected (WEATHER Banner + WET // RAIN)',
       event: 'update',
       data: {
-        WeatherData: { AirTemp: '21.0', TrackTemp: '27.4', Rainfall: '1' },
+        WeatherData: { AirTemp: '20.4', TrackTemp: '26.8', WindSpeed: '4.7', Humidity: '82', Rainfall: '1' },
       },
     },
     {
-      label: '11. Red Flag (FLAG: RED)',
+      label: '12. Red Flag (RACE_FLAG: RED)',
       event: 'update',
       data: {
         TrackStatus: { Status: '5', Message: 'Red' },
         RaceControlMessages: {
           Messages: {
-            [`${runId}_7`]: {
-              Utc: iso(7),
+            [`${runId}_8`]: {
+              Utc: iso(8),
               Lap: 14,
               Category: 'Flag',
               Flag: 'RED',
@@ -213,16 +237,17 @@ function buildSteps(runId) {
       },
     },
     {
-      label: '12. Chequered Flag (FLAG: Chequered Flag)',
+      label: '13. Chequered Flag (RACE_FLAG: CHEQUERED)',
       event: 'update',
       data: {
         TrackStatus: { Status: '1', Message: 'AllClear' },
         SessionStatus: { Status: 'Finished' },
+        LapCount: { CurrentLap: 58, TotalLaps: 58 },
         RaceControlMessages: {
           Messages: {
-            [`${runId}_8`]: {
-              Utc: iso(8),
-              Lap: 57,
+            [`${runId}_9`]: {
+              Utc: iso(9),
+              Lap: 58,
               Category: 'Flag',
               Flag: 'CHEQUERED',
               Scope: 'Track',
@@ -261,7 +286,7 @@ async function runOnce(opts, runIndex) {
     const json = await res.json()
     const snap = json.snapshot
     console.log(
-      `   -> FLAG=${snap.liveOverlayFlag} | LIGHT=${snap.liveOverlayLight} | ALERT=${snap.alert.state}${snap.alert.alert ? ` (${snap.alert.alert.marqueeText})` : ''}`,
+      `   -> PHASE=${snap.sessionPhase} | FLAG=${snap.raceFlag} | BANNER=${snap.eventBanner}${snap.eventDetail ? ` (${snap.eventDetail})` : ''} | WEATHER=${snap.overlayTexts?.rainRisk ?? '—'}`,
     )
     await Bun.sleep(opts.stepMs)
   }

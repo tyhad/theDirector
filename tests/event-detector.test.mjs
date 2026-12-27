@@ -233,7 +233,7 @@ describe('engine/event-detector: classifyRaceControlMessage', () => {
 
     expect(
       classifyRaceControlMessage({ Category: 'Other', Message: 'DRS ENABLED' }),
-    ).toEqual({ kind: 'DRS', priority: 3 })
+    ).toEqual({ kind: 'DRS', priority: 3, drsActive: true })
 
     expect(
       classifyRaceControlMessage({
@@ -244,23 +244,24 @@ describe('engine/event-detector: classifyRaceControlMessage', () => {
 
     expect(
       classifyRaceControlMessage({ Category: 'Flag', Flag: 'BLUE', Scope: 'Driver', Message: 'BLUE FLAG FOR CAR 10' }),
-    ).toEqual({ kind: 'FLAG', priority: 3, isBlueFlag: true })
+    ).toEqual({ kind: 'FLAG', priority: 3 })
 
     expect(
       classifyRaceControlMessage({ Category: 'Other', Message: 'EXTRA FORMATION LAP' }),
-    ).toEqual({ kind: 'FLAG', priority: 3, isFormationLap: true })
+    ).toEqual({ kind: 'OTHER', priority: 3 })
   })
 })
 
 describe('engine/event-detector: EventDetector state machine', () => {
-  test('emits NONE on clear startup and GREEN for greenClearMs on hazard -> clear, cancelled by new hazard', () => {
+  test('maps TrackStatus to 6 RACE_FLAG values and tracks red flag talk suggestion delay', () => {
     const detector = new EventDetector()
-    const cfg = makeConfig({}, { greenClearMs: 4000 })
+    const cfg = makeConfig({}, { redFlagTalkDelaySec: 30 })
 
-    // Startup in clear -> NONE (never GREEN)
+    // Startup in clear -> CLEAR
     const initRes = detector.process(makeBaseState(), 1000, cfg)
     expect(initRes.trackFlag).toBe('clear')
-    expect(initRes.liveOverlayFlag).toBe('NONE')
+    expect(initRes.raceFlag).toBe('CLEAR')
+    expect(initRes.suggestedSessionPhase).toBe('LIVE')
     expect(initRes.alerts).toEqual([])
 
     // Hazard -> VSC
@@ -270,109 +271,93 @@ describe('engine/event-detector: EventDetector state machine', () => {
       cfg,
     )
     expect(vscRes.trackFlag).toBe('vsc')
-    expect(vscRes.liveOverlayFlag).toBe('VSC')
+    expect(vscRes.raceFlag).toBe('VSC')
 
-    // Clear -> GREEN for 4000ms (until 7000ms)
+    // Clear -> CLEAR immediately
     const clearRes = detector.process(
       makeBaseState({ TrackStatus: { Status: '1', Message: 'AllClear' } }),
       3000,
       cfg,
     )
     expect(clearRes.trackFlag).toBe('clear')
-    expect(clearRes.liveOverlayFlag).toBe('GREEN')
+    expect(clearRes.raceFlag).toBe('CLEAR')
 
-    expect(detector.tick(6999, cfg).liveOverlayFlag).toBe('GREEN')
-    expect(detector.tick(7000, cfg).liveOverlayFlag).toBe('NONE')
-
-    // Hazard -> Clear -> New hazard before greenClearMs cancels green timer immediately
-    detector.process(makeBaseState({ TrackStatus: { Status: '4', Message: 'SCDeployed' } }), 8000, cfg)
-    const green2 = detector.process(makeBaseState({ TrackStatus: { Status: '1', Message: 'AllClear' } }), 9000, cfg)
-    expect(green2.liveOverlayFlag).toBe('GREEN')
-
-    const cancelledByYellow = detector.process(
-      makeBaseState({ TrackStatus: { Status: '2', Message: 'Yellow' } }),
-      10500,
+    // Red flag -> suggests RED FLAG TALK only after redFlagTalkDelaySec
+    const redRes = detector.process(
+      makeBaseState({ TrackStatus: { Status: '5', Message: 'Red' } }),
+      10_000,
       cfg,
     )
-    expect(cancelledByYellow.liveOverlayFlag).toBe('YELLOW')
-    expect(detector.tick(15000, cfg).liveOverlayFlag).toBe('YELLOW')
+    expect(redRes.raceFlag).toBe('RED')
+    expect(redRes.suggestedSessionPhase).toBe('LIVE')
+    expect(detector.tick(39_999, cfg).suggestedSessionPhase).toBe('LIVE')
+    expect(detector.tick(40_000, cfg).suggestedSessionPhase).toBe('RED FLAG TALK')
   })
 
-  test('LIGHT emits only FORMATION LAP, OFF, and optional BLUE (never START)', () => {
-    const detector = new EventDetector({ blueLightDurationMs: 3000 })
-    const cfgDefault = makeConfig({ blueFlag: false })
-    const cfgBlue = makeConfig({ blueFlag: true })
-
-    const r0 = detector.process(makeBaseState(), 0, cfgDefault)
-    expect(r0.liveOverlayLight).toBe('OFF')
-
-    // Formation lap -> FORMATION LAP
-    const rForm = detector.process(
+  test('detects DRS and 2026/2027 OVERTAKE status and parses wind/humidity telemetry', () => {
+    const detector = new EventDetector()
+    const r0 = detector.process(
       makeBaseState({
+        SessionInfo: {
+          Name: 'Race',
+          Type: 'Race',
+          Meeting: { Name: 'Australian Grand Prix', Location: 'Melbourne', Circuit: { ShortName: 'Albert Park' } },
+        },
+        WeatherData: { Rainfall: '0', TrackTemp: '37.4', AirTemp: '23.1', WindSpeed: '3.1', Humidity: '48' },
         RaceControlMessages: {
-          Messages: [{ Utc: 't1', Lap: 1, Category: 'Other', Message: 'FORMATION LAP' }],
+          Messages: [{ Utc: 't0', Lap: 2, Category: 'Other', Message: 'DRS ENABLED' }],
         },
       }),
       1000,
-      cfgDefault,
     )
-    expect(rForm.liveOverlayLight).toBe('FORMATION LAP')
+    expect(r0.drsActive).toBe(true)
+    expect(r0.windKph).toBe(11)
+    expect(r0.humidityPct).toBe(48)
+    expect(r0.overlayTexts.drsZones).toBe('4 ACTIVE')
+    expect(r0.overlayTexts.windHumid).toBe('11 KPH · 48%')
+    expect(r0.overlayTexts.rainRisk).toBe('DRY // CLEAR')
 
-    // STANDING START / RACE START -> OFF (NEVER 'START'!)
-    const rStart = detector.process(
+    const r1 = detector.process(
       makeBaseState({
+        WeatherData: { Rainfall: '1', TrackTemp: '28.0', AirTemp: '19.5', WindSpeed: '5.0', Humidity: '85' },
         RaceControlMessages: {
           Messages: [
-            { Utc: 't1', Lap: 1, Category: 'Other', Message: 'FORMATION LAP' },
-            { Utc: 't2', Lap: 1, Category: 'Other', Message: 'STANDING START' },
-            { Utc: 't3', Lap: 1, Category: 'Other', Message: 'RACE START' },
+            { Utc: 't0', Lap: 2, Category: 'Other', Message: 'DRS ENABLED' },
+            { Utc: 't1', Lap: 5, Category: 'Other', Message: 'OVERTAKE DISABLED' },
           ],
         },
       }),
       2000,
-      cfgDefault,
     )
-    expect(rStart.liveOverlayLight).toBe('OFF')
-    expect(rStart.liveOverlayLight).not.toBe('START')
+    expect(r1.drsActive).toBe(false)
+    expect(r1.overlayTexts.drsZones).toBe('DISABLED')
+    expect(r1.overlayTexts.rainRisk).toBe('WET // RAIN')
+  })
 
-    // Blue flag ignored when filters.blueFlag === false
-    const rBlueDisabled = detector.process(
-      makeBaseState({
-        RaceControlMessages: {
-          Messages: [
-            { Utc: 't1', Lap: 1, Category: 'Other', Message: 'FORMATION LAP' },
-            { Utc: 't2', Lap: 1, Category: 'Other', Message: 'STANDING START' },
-            { Utc: 't3', Lap: 1, Category: 'Other', Message: 'RACE START' },
-            { Utc: 't4', Lap: 5, Category: 'Flag', Flag: 'BLUE', Scope: 'Driver', Message: 'BLUE FLAG FOR CAR 10' },
-          ],
-        },
-      }),
-      3000,
-      cfgDefault,
-    )
-    expect(rBlueDisabled.liveOverlayLight).toBe('OFF')
-    expect(rBlueDisabled.alerts.some((a) => a.kind === 'FLAG')).toBe(false)
+  test('advances ExtrapolatedClock countdown on tick() with Spoiler Shield delay', () => {
+    const detector = new EventDetector()
+    const baseUtc = '2027-03-14T05:00:00Z'
+    const baseMs = Date.parse(baseUtc)
+    const cfg = { ...DEFAULT_DIRECTOR_CONFIG, delaySec: 25 }
 
-    // Blue flag activates BLUE when filters.blueFlag === true and expires via tick()
-    const rBlueEnabled = detector.process(
+    const init = detector.process(
       makeBaseState({
-        RaceControlMessages: {
-          Messages: [
-            { Utc: 't1', Lap: 1, Category: 'Other', Message: 'FORMATION LAP' },
-            { Utc: 't2', Lap: 1, Category: 'Other', Message: 'STANDING START' },
-            { Utc: 't3', Lap: 1, Category: 'Other', Message: 'RACE START' },
-            { Utc: 't4', Lap: 5, Category: 'Flag', Flag: 'BLUE', Scope: 'Driver', Message: 'BLUE FLAG FOR CAR 10' },
-            { Utc: 't5', Lap: 6, Category: 'Flag', Flag: 'BLUE', Scope: 'Driver', Message: 'BLUE FLAG FOR CAR 18' },
-          ],
-        },
+        SessionInfo: { Name: 'Qualifying', Type: 'Qualifying' },
+        LapCount: { CurrentLap: 0, TotalLaps: 0 },
+        TimingData: { Withheld: false, SessionPart: 2, Lines: {} },
+        ExtrapolatedClock: { Utc: baseUtc, Remaining: '00:15:00', Extrapolating: true },
       }),
-      4000,
-      cfgBlue,
+      baseMs + 25_000,
+      cfg,
     )
-    expect(rBlueEnabled.liveOverlayLight).toBe('BLUE')
-    expect(rBlueEnabled.alerts.some((a) => a.kind === 'FLAG')).toBe(true)
-    expect(detector.tick(6999, cfgBlue).liveOverlayLight).toBe('BLUE')
-    expect(detector.tick(7000, cfgBlue).liveOverlayLight).toBe('OFF')
+    expect(init.qualifyingPart).toBe('Q2')
+    expect(init.clockRemaining).toBe('15:00')
+    expect(init.overlayTexts.lapCounter).toBe('Q2 · [#B8E62E]15:00[/]')
+
+    const ticked = detector.tick(baseMs + 37_000, cfg)
+    expect(ticked.clockRemaining).toBe('14:48')
+    expect(ticked.overlayTexts.lapCounter).toBe('Q2 · [#B8E62E]14:48[/]')
+    expect(ticked.overlayTexts.lapMeta9x16).toBe('Q2 · 14:48 · SPEC 2027')
   })
 
   test('Fastest Lap guard enforces Race Lap < 3, Qualifying Lap 2 allowed, cooldown, and Withheld skip', () => {
@@ -670,7 +655,6 @@ describe('engine/event-detector: EventDetector state machine', () => {
       investigations: false,
       trackLimits: false,
       pitStops: false,
-      blueFlag: false,
     })
 
     detector.process(makeBaseState(), 0, allOff)
@@ -698,9 +682,8 @@ describe('engine/event-detector: EventDetector state machine', () => {
     })
 
     const resOff = detector.process(noisyState, 10_000, allOff)
-    // Only VSC (unfiltered P1) should emit; all filtered categories are suppressed
-    expect(resOff.alerts.map((a) => a.kind)).toEqual(['VSC'])
-    expect(resOff.liveOverlayLight).toBe('OFF')
+    // Only VSC and unfiltered FLAG should emit; all filtered categories are suppressed
+    expect(resOff.alerts.map((a) => a.kind)).toEqual(['FLAG', 'VSC'])
 
     // Now re-run from fresh detector with all filters enabled
     detector.reset()
@@ -712,7 +695,6 @@ describe('engine/event-detector: EventDetector state machine', () => {
       investigations: true,
       trackLimits: true,
       pitStops: true,
-      blueFlag: true,
     })
     detector.process(makeBaseState(), 0, allOn)
     const resOn = detector.process(noisyState, 10_000, allOn)
@@ -726,7 +708,6 @@ describe('engine/event-detector: EventDetector state machine', () => {
     expect(kinds.has('VSC')).toBe(true)
     expect(kinds.has('RAIN')).toBe(true)
     expect(kinds.has('FASTEST_LAP')).toBe(true)
-    expect(resOn.liveOverlayLight).toBe('BLUE')
   })
 })
 
@@ -740,7 +721,7 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
     let mergedState = {}
     const allAlerts = []
     const seenAlertIds = new Set()
-    const lightValues = new Set()
+    const raceFlags = new Set()
     let flagAtPostChequeredYellow = null
     let lastDetection = null
 
@@ -752,7 +733,7 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
       for (const due of buffer.drainDue(frame.offsetMs)) {
         const res = detector.process(due.state, due.receivedAtMs + 25_000, DEFAULT_DIRECTOR_CONFIG)
         lastDetection = res
-        lightValues.add(res.liveOverlayLight)
+        raceFlags.add(res.raceFlag)
         for (const alert of res.alerts) {
           expect(seenAlertIds.has(alert.id)).toBe(false)
           seenAlertIds.add(alert.id)
@@ -763,7 +744,7 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
         queue.tick(due.receivedAtMs + 25_000)
         if (due.seq === 724) {
           // frame index 723 is seq 724 (post-chequered TrackStatus: "2")
-          flagAtPostChequeredYellow = res.liveOverlayFlag
+          flagAtPostChequeredYellow = res.raceFlag
         }
       }
     }
@@ -773,7 +754,7 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
     for (const due of buffer.drainDue(endMs)) {
       const res = detector.process(due.state, due.receivedAtMs + 25_000, DEFAULT_DIRECTOR_CONFIG)
       lastDetection = res
-      lightValues.add(res.liveOverlayLight)
+      raceFlags.add(res.raceFlag)
       for (const alert of res.alerts) {
         expect(seenAlertIds.has(alert.id)).toBe(false)
         seenAlertIds.add(alert.id)
@@ -781,12 +762,11 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
         queue.enqueue(alert, alert.createdAtMs)
       }
       if (due.seq === 724) {
-        flagAtPostChequeredYellow = res.liveOverlayFlag
+        flagAtPostChequeredYellow = res.raceFlag
       }
     }
 
-    // LIGHT never emits 'START'
-    expect(lightValues.has('START')).toBe(false)
+    expect(raceFlags.has('CHEQUERED')).toBe(true)
 
     // Race Lap 2 fastest lap (i=173, VER 2:03.197) must be ignored
     expect(allAlerts.some((a) => a.kind === 'FASTEST_LAP' && a.lap === 2)).toBe(false)
@@ -808,9 +788,9 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
     expect(investigations.some((a) => a.body.includes('NO FURTHER INVESTIGATION'))).toBe(false)
     expect(allAlerts.some((a) => a.kind === 'RAIN')).toBe(true)
 
-    // Post-chequered TrackStatus: "2" at i=723 keeps Chequered Flag latched
-    expect(flagAtPostChequeredYellow).toBe('Chequered Flag')
-    expect(lastDetection?.liveOverlayFlag).toBe('Chequered Flag')
+    // Post-chequered TrackStatus: "2" at i=723 keeps CHEQUERED latched
+    expect(flagAtPostChequeredYellow).toBe('CHEQUERED')
+    expect(lastDetection?.raceFlag).toBe('CHEQUERED')
   })
 
   test('replays interlagos-2026-quali.jsonl cleanly including mid-race Spoiler Shield delay adjustments without duplicate alerts', () => {
@@ -826,7 +806,7 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
       const seenIds = new Set()
       const flagBySeq = new Map()
       const fastestBySeq = new Map()
-      const lightValues = new Set()
+      const qualiPartBySeq = new Map()
 
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i]
@@ -843,9 +823,9 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
 
         for (const due of buffer.drainDue(frame.offsetMs)) {
           const res = detector.process(due.state, due.receivedAtMs, DEFAULT_DIRECTOR_CONFIG)
-          flagBySeq.set(due.seq, res.liveOverlayFlag)
+          flagBySeq.set(due.seq, res.raceFlag)
           fastestBySeq.set(due.seq, res.fastestLap)
-          lightValues.add(res.liveOverlayLight)
+          qualiPartBySeq.set(due.seq, res.qualifyingPart)
           for (const alert of res.alerts) {
             expect(seenIds.has(alert.id)).toBe(false)
             seenIds.add(alert.id)
@@ -858,9 +838,9 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
       const endMs = frames[frames.length - 1].offsetMs + 120_000
       for (const due of buffer.drainDue(endMs)) {
         const res = detector.process(due.state, due.receivedAtMs, DEFAULT_DIRECTOR_CONFIG)
-        flagBySeq.set(due.seq, res.liveOverlayFlag)
+        flagBySeq.set(due.seq, res.raceFlag)
         fastestBySeq.set(due.seq, res.fastestLap)
-        lightValues.add(res.liveOverlayLight)
+        qualiPartBySeq.set(due.seq, res.qualifyingPart)
         for (const alert of res.alerts) {
           expect(seenIds.has(alert.id)).toBe(false)
           seenIds.add(alert.id)
@@ -869,15 +849,12 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
         }
       }
 
-      return { alerts, flagBySeq, fastestBySeq, lightValues }
+      return { alerts, flagBySeq, fastestBySeq, qualiPartBySeq }
     }
 
     const baseline = runReplay(false, 5000)
     const adjusted = runReplay(true, 5000)
     const qualiFastest = runReplay(false, 4000)
-
-    expect(baseline.lightValues.has('START')).toBe(false)
-    expect(adjusted.lightValues.has('START')).toBe(false)
 
     // Qualifying allows Lap 2 fastest lap (i=76 -> seq 77, VER 1:37.932)
     expect(baseline.fastestBySeq.get(77)).toEqual({
@@ -889,15 +866,20 @@ describe('Phase D1 Full Pipeline Replay: 2026 JSONL Fixtures', () => {
     // Note: i=76 occurs 4750ms after i=74, so 5000ms cooldown suppresses alert while 4000ms emits it
     expect(qualiFastest.alerts.some((a) => a.kind === 'FASTEST_LAP' && a.lap === 2 && a.driverTla === 'VER')).toBe(true)
 
-    // Interlagos i=78 (seq 79): lap-deletion text mentioning DOUBLE YELLOW must NOT emit doubleYELLOW
+    // Interlagos i=78 (seq 79): lap-deletion text mentioning DOUBLE YELLOW stays YELLOW
     expect(baseline.flagBySeq.get(79)).toBe('YELLOW')
 
     // Q1 chequered (i=200 -> seq 201) -> Q2 GREEN LIGHT unlatch (i=228 -> seq 229) -> Q2 Red (i=316 -> seq 317) -> Q3 Chequered (i=371 -> seq 372) latched across i=372 (seq 373)
-    expect(baseline.flagBySeq.get(201)).toBe('Chequered Flag')
-    expect(baseline.flagBySeq.get(229)).toBe('NONE')
+    expect(baseline.flagBySeq.get(201)).toBe('CHEQUERED')
+    expect(baseline.flagBySeq.get(229)).toBe('CLEAR')
     expect(baseline.flagBySeq.get(317)).toBe('RED')
-    expect(baseline.flagBySeq.get(372)).toBe('Chequered Flag')
-    expect(baseline.flagBySeq.get(373)).toBe('Chequered Flag')
+    expect(baseline.flagBySeq.get(372)).toBe('CHEQUERED')
+    expect(baseline.flagBySeq.get(373)).toBe('CHEQUERED')
+
+    // Qualifying part progression Q1 -> Q2 -> Q3 via RaceControlMessages fallback
+    expect(baseline.qualiPartBySeq.get(201)).toBe('Q1')
+    expect(baseline.qualiPartBySeq.get(229)).toBe('Q2')
+    expect(baseline.qualiPartBySeq.get(372)).toBe('Q3')
 
     // Mid-race delay shifts produce exact same unique RC/Fastest/Rain alert IDs (zero duplicates, zero dropped)
     expect(adjusted.alerts.map((a) => a.id)).toEqual(baseline.alerts.map((a) => a.id))

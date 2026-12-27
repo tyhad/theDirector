@@ -62,21 +62,46 @@ export type TrackFlagState =
   | 'red'
   | 'chequered'
 
-export type LiveOverlayFlagValue =
-  | 'NONE'
-  | 'GREEN'
+export type SessionPhaseValue =
+  | 'LIVE'
+  | 'PRE-RACE'
+  | 'RED FLAG TALK'
+  | 'POST-RACE'
+
+export type RaceFlagValue =
+  | 'CLEAR'
   | 'YELLOW'
-  | 'doubleYELLOW'
   | 'VSC'
   | 'SC'
   | 'RED'
-  | 'Chequered Flag'
+  | 'CHEQUERED'
 
-export type LiveOverlayLightValue =
+export type EventBannerValue =
   | 'OFF'
-  | 'FORMATION LAP'
-  | 'BLUE'
-  | 'START'
+  | 'FASTEST LAP'
+  | 'PENALTY'
+  | 'INVESTIGATION'
+  | 'PIT WINDOW'
+  | 'WEATHER'
+
+export type ActiveEventBannerValue = Exclude<EventBannerValue, 'OFF'>
+
+export type TrackMapValue = 'ON' | 'OFF'
+
+export interface WatchalongOverlayTexts {
+  gpTitle: string | null
+  circuit: string | null
+  sessionName: string | null
+  lapCounter: string | null
+  gpSession9x16: string | null
+  lapMeta9x16: string | null
+  trackTemp: string | null
+  airTemp: string | null
+  windHumid: string | null
+  rainRisk: string | null
+  drsZones: string | null
+  preraceTitle: string | null
+}
 
 export type AlertKind =
   | 'RED_FLAG'
@@ -101,6 +126,8 @@ export interface DirectorAlert {
   title: string
   body: string
   marqueeText: string
+  bannerType?: ActiveEventBannerValue
+  bannerDetail?: string
   driverNumber?: string
   driverTla?: string
   teamName?: string
@@ -128,7 +155,6 @@ export interface AlertFilterConfig {
   investigations: boolean
   trackLimits: boolean
   pitStops: boolean
-  blueFlag: boolean
 }
 
 export const DEFAULT_ALERT_FILTER_CONFIG: AlertFilterConfig = {
@@ -139,25 +165,64 @@ export const DEFAULT_ALERT_FILTER_CONFIG: AlertFilterConfig = {
   investigations: true,
   trackLimits: false,
   pitStops: false,
-  blueFlag: false,
 }
 
 export interface LiveOverlayMappingConfig {
   enabled: boolean
-  flagEventGroup: string
-  lightEventGroup: string
-  marqueeTextGroup: string
-  greenClearMs: number
-  restoreMarqueeOnIdle: boolean
+  autoSessionPhase: boolean
+  redFlagTalkDelaySec: number
+  autoPreraceCountdown: boolean
+  specLabel9x16: string
+  weatherMinIntervalMs: number
+  sessionPhaseGroup: string
+  raceFlagGroup: string
+  eventBannerGroup: string
+  trackMapGroup: string
+  eventDetailTextGroup: string
+  gpTitleTextGroup: string
+  circuitTextGroup: string
+  sessionNameTextGroup: string
+  lapCounterTextGroup: string
+  gpSession9x16TextGroup: string
+  lapMeta9x16TextGroup: string
+  trackTempTextGroup: string
+  airTempTextGroup: string
+  windHumidTextGroup: string
+  rainRiskTextGroup: string
+  drsZonesTextGroup: string
+  preraceTitleTextGroup: string
+  gpTitleOverride: string
+  circuitOverride: string
+  drsZonesOverride: string
 }
 
 export const DEFAULT_LIVEOVERLAY_MAPPING: LiveOverlayMappingConfig = {
   enabled: true,
-  flagEventGroup: 'FLAG',
-  lightEventGroup: 'LIGHT',
-  marqueeTextGroup: 'MID MARQUEE',
-  greenClearMs: 4000,
-  restoreMarqueeOnIdle: true,
+  autoSessionPhase: false,
+  redFlagTalkDelaySec: 30,
+  autoPreraceCountdown: false,
+  specLabel9x16: 'SPEC 2027',
+  weatherMinIntervalMs: 30_000,
+  sessionPhaseGroup: 'SESSION_PHASE',
+  raceFlagGroup: 'RACE_FLAG',
+  eventBannerGroup: 'EVENT_BANNER',
+  trackMapGroup: 'TRACK_MAP',
+  eventDetailTextGroup: 'EVENT_DETAIL',
+  gpTitleTextGroup: 'GP_TITLE',
+  circuitTextGroup: 'CIRCUIT',
+  sessionNameTextGroup: 'SESSION_NAME',
+  lapCounterTextGroup: 'LAP_COUNTER',
+  gpSession9x16TextGroup: 'GP_SESSION_9X16',
+  lapMeta9x16TextGroup: 'LAP_META_9X16',
+  trackTempTextGroup: 'TRACK_TEMP',
+  airTempTextGroup: 'AIR_TEMP',
+  windHumidTextGroup: 'WIND_HUMID',
+  rainRiskTextGroup: 'RAIN_RISK',
+  drsZonesTextGroup: 'DRS_ZONES',
+  preraceTitleTextGroup: 'PRERACE_TITLE',
+  gpTitleOverride: '',
+  circuitOverride: '',
+  drsZonesOverride: '',
 }
 
 export type DistanceTier = 'full' | 'ge50' | 'ge25' | 'lt25'
@@ -177,7 +242,7 @@ export interface AsItStandsConfig {
 }
 
 export const DEFAULT_AS_IT_STANDS_CONFIG: AsItStandsConfig = {
-  enabled: true,
+  enabled: false,
   toTheFlagUrl: 'http://127.0.0.1:3100',
   tier: 'full',
   maxRows: 10,
@@ -297,7 +362,7 @@ export const DEFAULT_DIRECTOR_CONFIG: F1DirectorConfig = {
   f1DashUrl: 'http://127.0.0.1:4000',
   liveOverlayUrl: 'http://127.0.0.1:3000',
   delaySec: 25,
-  alertDisplayMs: 5000,
+  alertDisplayMs: 8000,
   alertGapMs: 400,
   maxAlertQueue: 12,
   filters: DEFAULT_ALERT_FILTER_CONFIG,
@@ -312,16 +377,25 @@ export interface F1LiveSnapshot {
   replayActive: boolean
   delaySec: number
   trackFlag: TrackFlagState
-  liveOverlayFlag: LiveOverlayFlagValue
-  liveOverlayLight: LiveOverlayLightValue
+  sessionPhase: SessionPhaseValue
+  suggestedSessionPhase: SessionPhaseValue
+  raceFlag: RaceFlagValue
+  eventBanner: EventBannerValue
+  eventDetail: string | null
+  trackMap: TrackMapValue
   sessionName: string | null
   sessionType: string | null
+  qualifyingPart: string | null
   currentLap: number | null
   totalLaps: number | null
   clockRemaining: string | null
   rainfall: boolean
   trackTempC: string | null
   airTempC: string | null
+  windKph: number | null
+  humidityPct: number | null
+  drsActive: boolean | null
+  overlayTexts: WatchalongOverlayTexts
   fastestLap: {
     driverTla: string
     driverNumber: string

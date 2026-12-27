@@ -44,6 +44,7 @@ export interface AsItStandsBridgeStatus {
 export interface AsItStandsBridgeOptions {
   baseUrl: string
   writeToken?: string
+  enabled?: boolean
   timeoutMs?: number
   fetchFn?: FetchLike
   now?: () => number
@@ -77,18 +78,22 @@ export class AsItStandsBridge {
   constructor(options: AsItStandsBridgeOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.writeToken = (options.writeToken ?? '').trim()
+    this.enabled = options.enabled ?? true
     this.timeoutMs = Math.max(50, options.timeoutMs ?? 2000)
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.now = options.now ?? (() => Date.now())
     this.onSnapshot = options.onSnapshot
   }
 
-  updateConnection(params: { baseUrl?: string; writeToken?: string }): void {
+  updateConnection(params: { baseUrl?: string; writeToken?: string; enabled?: boolean }): void {
     if (params.baseUrl !== undefined) {
       this.baseUrl = params.baseUrl.replace(/\/+$/, '')
     }
     if (params.writeToken !== undefined) {
       this.writeToken = params.writeToken.trim()
+    }
+    if (params.enabled !== undefined) {
+      this.enabled = params.enabled
     }
   }
 

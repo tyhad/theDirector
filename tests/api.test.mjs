@@ -268,7 +268,25 @@ describe('server/index & server/director-hub API', () => {
       },
     })
     expect(scRes.status).toBe(200)
-    expect(scRes.json.snapshot.liveOverlayFlag).toBe('SC')
+    expect(scRes.json.snapshot.raceFlag).toBe('SC')
+    // SC is reflected in RACE_FLAG and does NOT occupy EVENT_BANNER
+    expect(scRes.json.snapshot.eventBanner).toBe('OFF')
+
+    // Manual SESSION_PHASE, TRACK_MAP, and EVENT_BANNER keep mode='auto'
+    const phaseRes = await reqJson(app, '/api/override', {
+      method: 'POST',
+      body: {
+        sessionPhase: 'PRE-RACE',
+        trackMap: 'OFF',
+        triggerBanner: { banner: 'PIT WINDOW', detail: 'LAP 18–24 · MED→HARD' },
+      },
+    })
+    expect(phaseRes.status).toBe(200)
+    expect(phaseRes.json.snapshot.mode).toBe('auto')
+    expect(phaseRes.json.snapshot.sessionPhase).toBe('PRE-RACE')
+    expect(phaseRes.json.snapshot.trackMap).toBe('OFF')
+    expect(phaseRes.json.snapshot.eventBanner).toBe('PIT WINDOW')
+    expect(phaseRes.json.snapshot.eventDetail).toBe('LAP 18–24 · MED→HARD')
 
     // Master panic override FORCE CLEAR
     const clearRes = await reqJson(app, '/api/override', {
@@ -277,7 +295,8 @@ describe('server/index & server/director-hub API', () => {
     })
     expect(clearRes.status).toBe(200)
     expect(clearRes.json.snapshot.mode).toBe('manual')
-    expect(clearRes.json.snapshot.liveOverlayFlag).toBe('NONE')
+    expect(clearRes.json.snapshot.raceFlag).toBe('CLEAR')
+    expect(clearRes.json.snapshot.eventBanner).toBe('OFF')
     expect(clearRes.json.snapshot.alert.state).toBe('idle')
 
     // Switch to paused and verify bridge receives no new pushes on injected RED
@@ -337,8 +356,48 @@ describe('server/index & server/director-hub API', () => {
     expect(stopRes.json.replay.active).toBe(false)
   })
 
+  test('switching replay fixture pushes initial session state immediately even with delaySec=40', async () => {
+    const { app, hub, bridgeCalls } = createTestContext()
+    await hub.init()
+    await hub.setDelay({ delaySec: 40 })
+
+    // Start Interlagos Quali first
+    await reqJson(app, '/api/replay/control', {
+      method: 'POST',
+      body: { action: 'start', fixture: 'interlagos-2026-quali.jsonl', speed: 1 },
+    })
+    await hub.flushBridge()
+    bridgeCalls.length = 0
+
+    // Immediately switch to Zandvoort Race (LapCount 0/72, no DRS RC message yet)
+    await reqJson(app, '/api/replay/control', {
+      method: 'POST',
+      body: { action: 'start', fixture: 'zandvoort-2026-race.jsonl', speed: 1 },
+    })
+    await hub.flushBridge()
+
+    const byGroup = new Map()
+    for (const call of bridgeCalls) {
+      if (call.url.includes('/api/control-state/texts/')) {
+        const group = decodeURIComponent(call.url.split('/texts/')[1].replace(/\/set$/, ''))
+        byGroup.set(group, call.body?.value)
+      }
+    }
+
+    expect(byGroup.get('GP_TITLE')).toBe('DUTCH GRAND PRIX')
+    expect(byGroup.get('SESSION_NAME')).toBe('RACE')
+    expect(byGroup.get('LAP_COUNTER')).toBe('LAP [#B8E62E]0[/] / 72')
+    expect(byGroup.get('LAP_META_9X16')).toBe('LAP 0 / 72 · SPEC 2027')
+    expect(byGroup.get('DRS_ZONES')).toBe('DISABLED')
+  })
+
   test('supports /api/as-it-stands/refresh, /api/as-it-stands/clear, and exposes toTheFlag health', async () => {
     const { app } = createTestContext()
+
+    await reqJson(app, '/api/config', {
+      method: 'POST',
+      body: { asItStands: { enabled: true } },
+    })
 
     const refreshRes = await reqJson(app, '/api/as-it-stands/refresh', {
       method: 'POST',
@@ -362,6 +421,11 @@ describe('server/index & server/director-hub API', () => {
 
   test('supports POST /api/reconnect for target=all and validates invalid target', async () => {
     const { app } = createTestContext()
+
+    await reqJson(app, '/api/config', {
+      method: 'POST',
+      body: { asItStands: { enabled: true } },
+    })
 
     const badRes = await reqJson(app, '/api/reconnect', {
       method: 'POST',

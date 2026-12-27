@@ -98,6 +98,14 @@ function sampleRaceState(order = { '12': '1', '1': '2' }, extra = {}) {
   }
 }
 
+const ENABLED_CONFIG = {
+  ...DEFAULT_DIRECTOR_CONFIG,
+  asItStands: {
+    ...DEFAULT_DIRECTOR_CONFIG.asItStands,
+    enabled: true,
+  },
+}
+
 describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
   test('throttles, deduplicates by orderHash+tier, sends Bearer token, and freezes on TimingData.Withheld', async () => {
     const calls = []
@@ -121,7 +129,7 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     })
 
     // First compute succeeds
-    const s1 = await bridge.processState(sampleRaceState(), 10_000, DEFAULT_DIRECTOR_CONFIG)
+    const s1 = await bridge.processState(sampleRaceState(), 10_000, ENABLED_CONFIG)
     expect(s1).not.toBeNull()
     expect(calls.length).toBe(1)
     expect(calls[0].url).toBe('http://127.0.0.1:3100/api/live/state')
@@ -133,15 +141,15 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     expect(snapshots.length).toBe(1)
 
     // Identical order after 10s -> deduplicated (0 extra calls)
-    await bridge.processState(sampleRaceState(), 20_000, DEFAULT_DIRECTOR_CONFIG)
+    await bridge.processState(sampleRaceState(), 20_000, ENABLED_CONFIG)
     expect(calls.length).toBe(1)
 
     // Changed order within minIntervalMs (5000ms) -> throttled (0 extra calls)
-    await bridge.processState(sampleRaceState({ '1': '1', '12': '2' }), 12_000, DEFAULT_DIRECTOR_CONFIG)
+    await bridge.processState(sampleRaceState({ '1': '1', '12': '2' }), 12_000, ENABLED_CONFIG)
     expect(calls.length).toBe(1)
 
     // Changed order after minIntervalMs -> triggers compute
-    await bridge.processState(sampleRaceState({ '1': '1', '12': '2' }), 16_000, DEFAULT_DIRECTOR_CONFIG)
+    await bridge.processState(sampleRaceState({ '1': '1', '12': '2' }), 16_000, ENABLED_CONFIG)
     expect(calls.length).toBe(2)
     expect(calls[1].body.fixed).toEqual({ NOR: 1, ANT: 2 })
 
@@ -149,7 +157,7 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     const frozen = await bridge.processState(
       sampleRaceState({ '1': '1' }, { TimingData: { Withheld: true, Lines: {} } }),
       30_000,
-      DEFAULT_DIRECTOR_CONFIG,
+      ENABLED_CONFIG,
     )
     expect(calls.length).toBe(2)
     expect(frozen.withheld).toBe(true)
@@ -174,13 +182,13 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
       },
     })
 
-    const r1 = await bridge.processState(sampleRaceState(), 10_000, DEFAULT_DIRECTOR_CONFIG)
+    const r1 = await bridge.processState(sampleRaceState(), 10_000, ENABLED_CONFIG)
     expect(r1).toBeNull()
     expect(bridge.getStatus().reachable).toBe(false)
     expect(bridge.getStatus().lastError).toContain('ECONNREFUSED')
 
     mode = 'auth'
-    const r2 = await bridge.processState(sampleRaceState(), 20_000, DEFAULT_DIRECTOR_CONFIG)
+    const r2 = await bridge.processState(sampleRaceState(), 20_000, ENABLED_CONFIG)
     expect(r2).toBeNull()
     expect(bridge.getStatus().reachable).toBe(false)
     expect(bridge.getStatus().lastError).toContain('HTTP 401')
@@ -217,7 +225,7 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     try {
       await hub.updateConfig({
         delaySec: 10,
-        asItStands: { pushTitleText: true },
+        asItStands: { enabled: true, pushTitleText: true },
       })
 
       // Ingest frame at t=100_000 -> held in DelayBuffer for 10s (Spoiler Shield!)
@@ -233,7 +241,7 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
       await hub.flushBridge()
 
       expect(ttfCalls.length).toBe(1)
-      const textPushes = loCalls.filter((c) => c.url.includes('/api/control-state/texts/'))
+      const textPushes = loCalls.filter((c) => c.url.includes('/api/control-state/texts/LIVE%20'))
       expect(textPushes.map((c) => c.url)).toEqual([
         'http://127.0.0.1:3000/api/control-state/texts/LIVE%20WDC/set',
         'http://127.0.0.1:3000/api/control-state/texts/LIVE%20WCC/set',
@@ -263,11 +271,11 @@ describe('server/as-it-stands-bridge (to-the-flag -> LiveOverlay)', () => {
     })
 
     // onSnapshot returns false -> lastKey must NOT be committed, so next forced/cooled call re-pushes
-    await bridge.processState(sampleRaceState(), 10_000, DEFAULT_DIRECTOR_CONFIG)
+    await bridge.processState(sampleRaceState(), 10_000, ENABLED_CONFIG)
     expect(bridge.getStatus().computeCount).toBe(1)
 
     pushOk = true
-    await bridge.processState(sampleRaceState(), 20_000, DEFAULT_DIRECTOR_CONFIG)
+    await bridge.processState(sampleRaceState(), 20_000, ENABLED_CONFIG)
     expect(bridge.getStatus().computeCount).toBe(2)
 
     // Simulate outage -> checkHealth detects offline & recovery

@@ -18,16 +18,19 @@ import {
   evaluatePodiumResolve,
 } from '../engine/podium-lifecycle.ts'
 import type {
+  ActiveEventBannerValue,
   AsItStandsSnapshot,
   DirectorAlert,
   DirectorMode,
+  EventBannerValue,
   F1DirectorConfig,
   F1LiveSnapshot,
-  LiveOverlayFlagValue,
-  LiveOverlayLightValue,
   PodiumBridgeStatus,
+  RaceFlagValue,
   ReplayFrameLine,
+  SessionPhaseValue,
   TrackFlagState,
+  TrackMapValue,
 } from '../engine/types.ts'
 import { AsItStandsBridge } from './as-it-stands-bridge.ts'
 import type { AsItStandsBridgeStatus } from './as-it-stands-bridge.ts'
@@ -66,8 +69,14 @@ export interface DirectorHealthSnapshot {
 
 export interface OverrideCommand {
   mode?: DirectorMode
-  forcedFlag?: LiveOverlayFlagValue
-  forcedLight?: LiveOverlayLightValue
+  forcedFlag?: RaceFlagValue
+  sessionPhase?: SessionPhaseValue
+  trackMap?: TrackMapValue
+  triggerBanner?: {
+    banner: ActiveEventBannerValue
+    detail: string
+  }
+  dismissBanner?: boolean
   forceClear?: boolean
 }
 
@@ -100,15 +109,13 @@ export interface DirectorHubOptions {
 
 const MAX_RECENT_EVENTS = 30
 
-const FLAG_TO_TRACK_STATE: Record<LiveOverlayFlagValue, TrackFlagState> = {
-  NONE: 'clear',
-  GREEN: 'clear',
+const FLAG_TO_TRACK_STATE: Record<RaceFlagValue, TrackFlagState> = {
+  CLEAR: 'clear',
   YELLOW: 'yellow',
-  doubleYELLOW: 'double_yellow',
   VSC: 'vsc',
   SC: 'sc',
   RED: 'red',
-  'Chequered Flag': 'chequered',
+  CHEQUERED: 'chequered',
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,8 +144,10 @@ export class DirectorHub {
   private lastDelayedState: Record<string, unknown> = {}
   private lastDetection: EventDetectionResult
   private mode: DirectorMode = 'auto'
-  private forcedFlag: LiveOverlayFlagValue = 'NONE'
-  private forcedLight: LiveOverlayLightValue = 'OFF'
+  private forcedFlag: RaceFlagValue = 'CLEAR'
+  private sessionPhase: SessionPhaseValue = 'LIVE'
+  private trackMap: TrackMapValue = 'ON'
+  private manualBannerSeq = 0
   private recentEvents: RecentEventRecord[] = []
   private rawEventSeq = 0
   private tickTimer: ReturnType<typeof setInterval> | null = null
@@ -196,6 +205,7 @@ export class DirectorHub {
     this.asItStandsBridge = new AsItStandsBridge({
       baseUrl: initialConfig.asItStands.toTheFlagUrl,
       writeToken: options.toTheFlagToken,
+      enabled: initialConfig.asItStands.enabled,
       timeoutMs: options.ttfTimeoutMs ?? 2000,
       fetchFn: options.ttfFetchFn,
       now: this.now,
@@ -236,7 +246,11 @@ export class DirectorHub {
     this.replayLoader = new ReplayLoader({
       fixturesDir: this.fixturesDir,
       onFrame: (frame, nowMs) => {
-        this.ingestFrame(frame, nowMs)
+        const effectiveReceivedMs =
+          frame.event === 'initial'
+            ? nowMs - this.delayBuffer.getDelaySec() * 1000
+            : nowMs
+        this.ingestFrame(frame, effectiveReceivedMs)
       },
       now: this.now,
     })
@@ -307,7 +321,10 @@ export class DirectorHub {
     this.sseClient.setUrl(cfg.f1DashUrl)
     this.bridge.updateConnection({ baseUrl: cfg.liveOverlayUrl })
     this.podiumBridge.updateConnection({ baseUrl: cfg.liveOverlayUrl, enabled: cfg.podium.enabled })
-    this.asItStandsBridge.updateConnection({ baseUrl: cfg.asItStands.toTheFlagUrl })
+    this.asItStandsBridge.updateConnection({
+      baseUrl: cfg.asItStands.toTheFlagUrl,
+      enabled: cfg.asItStands.enabled,
+    })
   }
 
   getConfig(): F1DirectorConfig {
@@ -440,7 +457,9 @@ export class DirectorHub {
           this.lastDelayedState = entry.state
           this.lastDetection = this.detector.process(entry.state, nowMs, cfg)
           for (const alert of this.lastDetection.alerts) {
-            this.alertQueue.enqueue(alert, nowMs, queueOpts)
+            if (alert.bannerType !== undefined) {
+              this.alertQueue.enqueue(alert, nowMs, queueOpts)
+            }
             this.recordAlertEvent(alert, entry.receivedAtMs, nowMs)
           }
         }
@@ -529,12 +548,11 @@ export class DirectorHub {
   }
 
   async setOverride(cmd: OverrideCommand, nowMs = this.now()): Promise<F1LiveSnapshot> {
-    const cfg = this.configStore.get()
+    let cfg = this.configStore.get()
 
     if (cmd.forceClear) {
       this.mode = 'manual'
-      this.forcedFlag = 'NONE'
-      this.forcedLight = 'OFF'
+      this.forcedFlag = 'CLEAR'
       this.alertQueue.clear()
       await this.bridge.forceClear(cfg)
       return this.getSnapshot(nowMs)
@@ -548,13 +566,62 @@ export class DirectorHub {
       this.mode = 'manual'
       this.forcedFlag = cmd.forcedFlag
     }
-    if (cmd.forcedLight !== undefined) {
-      this.mode = 'manual'
-      this.forcedLight = cmd.forcedLight
+
+    if (cmd.sessionPhase !== undefined) {
+      this.sessionPhase = cmd.sessionPhase
+      if (cfg.liveOverlay.autoSessionPhase) {
+        cfg = await this.updateConfig({ liveOverlay: { autoSessionPhase: false } })
+      }
     }
 
+    if (cmd.trackMap !== undefined) {
+      this.trackMap = cmd.trackMap
+    }
+
+    if (cmd.dismissBanner) {
+      this.alertQueue.clear()
+    }
+
+    if (cmd.triggerBanner) {
+      this.manualBannerSeq += 1
+      const detail = cmd.triggerBanner.detail.trim() || cmd.triggerBanner.banner
+      const manualAlert: DirectorAlert = {
+        id: `manual:${this.manualBannerSeq}`,
+        kind:
+          cmd.triggerBanner.banner === 'FASTEST LAP'
+            ? 'FASTEST_LAP'
+            : cmd.triggerBanner.banner === 'PENALTY'
+              ? 'PENALTY'
+              : cmd.triggerBanner.banner === 'INVESTIGATION'
+                ? 'INVESTIGATION'
+                : cmd.triggerBanner.banner === 'PIT WINDOW'
+                  ? 'PIT'
+                  : 'RAIN',
+        priority: 0,
+        title: cmd.triggerBanner.banner,
+        body: detail,
+        marqueeText: `${cmd.triggerBanner.banner}: ${detail}`,
+        bannerType: cmd.triggerBanner.banner,
+        bannerDetail: detail,
+        createdAtMs: nowMs,
+      }
+      this.alertQueue.enqueue(manualAlert, nowMs, {
+        alertDisplayMs: cfg.alertDisplayMs,
+        alertGapMs: cfg.alertGapMs,
+        maxAlertQueue: cfg.maxAlertQueue,
+      })
+      this.recordAlertEvent(manualAlert, nowMs, nowMs)
+    }
+
+    const hasExplicitControl =
+      cmd.sessionPhase !== undefined ||
+      cmd.trackMap !== undefined ||
+      cmd.triggerBanner !== undefined ||
+      cmd.dismissBanner === true ||
+      cmd.forcedFlag !== undefined
+
     const snapshot = this.getSnapshot(nowMs)
-    if (this.mode === 'manual' || this.mode === 'auto') {
+    if (hasExplicitControl || this.mode === 'manual' || this.mode === 'auto') {
       await this.bridge.apply(snapshot, cfg)
     }
     return snapshot
@@ -639,15 +706,30 @@ export class DirectorHub {
   }
 
   getSnapshot(nowMs = this.now()): F1LiveSnapshot {
+    const cfg = this.configStore.get()
     const replayStatus = this.replayLoader.getStatus()
     const sseStatus = this.sseClient.getStatus()
     const isManual = this.mode === 'manual'
 
-    const liveOverlayFlag = isManual ? this.forcedFlag : this.lastDetection.liveOverlayFlag
-    const liveOverlayLight = isManual ? this.forcedLight : this.lastDetection.liveOverlayLight
+    const raceFlag = isManual ? this.forcedFlag : this.lastDetection.raceFlag
     const trackFlag = isManual
       ? FLAG_TO_TRACK_STATE[this.forcedFlag]
       : this.lastDetection.trackFlag
+
+    const sessionPhase =
+      this.mode === 'auto' && cfg.liveOverlay.autoSessionPhase
+        ? this.lastDetection.suggestedSessionPhase
+        : this.sessionPhase
+
+    const alertSnap = this.alertQueue.snapshot()
+    const activeBanner =
+      alertSnap.state === 'showing' && alertSnap.alert?.bannerType
+        ? alertSnap.alert.bannerType
+        : 'OFF'
+    const activeBannerDetail =
+      activeBanner !== 'OFF'
+        ? alertSnap.alert?.bannerDetail ?? alertSnap.alert?.body ?? null
+        : null
 
     return {
       mode: this.mode,
@@ -655,18 +737,27 @@ export class DirectorHub {
       replayActive: replayStatus.active,
       delaySec: this.delayBuffer.getDelaySec(),
       trackFlag,
-      liveOverlayFlag,
-      liveOverlayLight,
+      sessionPhase,
+      suggestedSessionPhase: this.lastDetection.suggestedSessionPhase,
+      raceFlag,
+      eventBanner: activeBanner as EventBannerValue,
+      eventDetail: activeBannerDetail,
+      trackMap: this.trackMap,
       sessionName: this.lastDetection.sessionName,
       sessionType: this.lastDetection.sessionType,
+      qualifyingPart: this.lastDetection.qualifyingPart,
       currentLap: this.lastDetection.currentLap,
       totalLaps: this.lastDetection.totalLaps,
       clockRemaining: this.lastDetection.clockRemaining,
       rainfall: this.lastDetection.rainfall,
       trackTempC: this.lastDetection.trackTempC,
       airTempC: this.lastDetection.airTempC,
+      windKph: this.lastDetection.windKph,
+      humidityPct: this.lastDetection.humidityPct,
+      drsActive: this.lastDetection.drsActive,
+      overlayTexts: { ...this.lastDetection.overlayTexts },
       fastestLap: this.lastDetection.fastestLap ? { ...this.lastDetection.fastestLap } : null,
-      alert: this.alertQueue.snapshot(),
+      alert: alertSnap,
       topicHealth: { ...this.lastDetection.topicHealth },
       asItStands: this.asItStandsBridge.getSnapshot(),
       podiumAuto: this.podiumBridge.getStatus(),

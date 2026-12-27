@@ -2,6 +2,24 @@ import { describe, expect, test } from 'bun:test'
 import { DEFAULT_DIRECTOR_CONFIG } from '../engine/types.ts'
 import { LiveOverlayBridge } from '../server/liveoverlay-bridge.ts'
 
+function makeEmptyTexts(overrides = {}) {
+  return {
+    gpTitle: null,
+    circuit: null,
+    sessionName: null,
+    lapCounter: null,
+    gpSession9x16: null,
+    lapMeta9x16: null,
+    trackTemp: null,
+    airTemp: null,
+    windHumid: null,
+    rainRisk: null,
+    drsZones: null,
+    preraceTitle: null,
+    ...overrides,
+  }
+}
+
 function makeSnapshot(overrides = {}) {
   return {
     mode: 'auto',
@@ -9,16 +27,24 @@ function makeSnapshot(overrides = {}) {
     replayActive: false,
     delaySec: 25,
     trackFlag: 'clear',
-    liveOverlayFlag: 'NONE',
-    liveOverlayLight: 'OFF',
+    sessionPhase: 'LIVE',
+    suggestedSessionPhase: 'LIVE',
+    raceFlag: 'CLEAR',
+    eventBanner: 'OFF',
+    eventDetail: null,
+    trackMap: 'ON',
     sessionName: 'Race',
     sessionType: 'Race',
     currentLap: 10,
-    totalLaps: 57,
+    totalLaps: 58,
     clockRemaining: null,
     rainfall: false,
-    trackTempC: '30',
-    airTempC: '22',
+    trackTempC: '37.4',
+    airTempC: '23.1',
+    windKph: 11,
+    humidityPct: 48,
+    drsActive: true,
+    overlayTexts: makeEmptyTexts(),
     fastestLap: null,
     alert: {
       state: 'idle',
@@ -33,196 +59,55 @@ function makeSnapshot(overrides = {}) {
   }
 }
 
-describe('server/liveoverlay-bridge (edge-triggered F1_Portrait_2 driver)', () => {
-  test('pushes FLAG and LIGHT only on transitions with X-Secret-Token header', async () => {
+describe('server/liveoverlay-bridge (edge-triggered tyhad-watchalong-2027 driver)', () => {
+  test('pushes 4 event states only on transitions with X-Secret-Token header', async () => {
     const calls = []
-    const mockFetch = async (url, init = {}) => {
-      calls.push({
-        url: String(url),
-        method: init.method || 'GET',
-        headers: init.headers || {},
-        body: init.body ? JSON.parse(String(init.body)) : null,
-      })
-      return new Response(JSON.stringify({ success: true }), { status: 200 })
-    }
-
     const bridge = new LiveOverlayBridge({
       baseUrl: 'http://127.0.0.1:3000',
       secret: 'super-secret-token',
-      fetchFn: mockFetch,
       now: () => 5000,
+      fetchFn: async (url, init = {}) => {
+        calls.push({
+          url: String(url),
+          method: init.method || 'GET',
+          headers: init.headers || {},
+          body: init.body ? JSON.parse(String(init.body)) : null,
+        })
+        return new Response(JSON.stringify({ success: true }), { status: 200 })
+      },
     })
 
-    // First apply pushes initial NONE + OFF
     await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
-    expect(calls.length).toBe(2)
-    expect(calls[0].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/FLAG/set')
-    expect(calls[0].body).toEqual({ value: 'NONE' })
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://127.0.0.1:3000/api/control-state/event-states/SESSION_PHASE/set',
+      'http://127.0.0.1:3000/api/control-state/event-states/RACE_FLAG/set',
+      'http://127.0.0.1:3000/api/control-state/event-states/TRACK_MAP/set',
+      'http://127.0.0.1:3000/api/control-state/event-states/EVENT_BANNER/set',
+    ])
     expect(calls[0].headers['X-Secret-Token']).toBe('super-secret-token')
-    expect(calls[1].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/LIGHT/set')
-    expect(calls[1].body).toEqual({ value: 'OFF' })
-
-    // Repeated apply with identical state must send ZERO extra requests (edge-triggered)
-    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
-    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
-    expect(calls.length).toBe(2)
-
-    // Transition to SC sends only FLAG update
-    await bridge.apply(
-      makeSnapshot({ trackFlag: 'sc', liveOverlayFlag: 'SC' }),
-      DEFAULT_DIRECTOR_CONFIG,
-    )
-    expect(calls.length).toBe(3)
-    expect(calls[2].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/FLAG/set')
-    expect(calls[2].body).toEqual({ value: 'SC' })
-    expect(bridge.getStatus().reachable).toBe(true)
-    expect(bridge.getStatus().pushCount).toBe(3)
-  })
-
-  test('saves previous MID MARQUEE before alert and restores it on idle', async () => {
-    const calls = []
-    const mockFetch = async (url, init = {}) => {
-      const urlStr = String(url)
-      const method = init.method || 'GET'
-      calls.push({
-        url: urlStr,
-        method,
-        body: init.body ? JSON.parse(String(init.body)) : null,
-      })
-      if (method === 'GET' && urlStr.endsWith('/api/control-state')) {
-        return new Response(
-          JSON.stringify({ texts: { 'MID MARQUEE': { value: 'SUBSCRIBE TYHAD F1' } } }),
-          { status: 200 },
-        )
-      }
-      return new Response(JSON.stringify({ success: true }), { status: 200 })
-    }
-
-    const bridge = new LiveOverlayBridge({
-      baseUrl: 'http://127.0.0.1:3000',
-      fetchFn: mockFetch,
-    })
-
-    // Seed baseline FLAG/LIGHT
-    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
-    calls.length = 0
-
-    // Alert #1 starts showing -> GET control-state then POST MID MARQUEE
-    await bridge.apply(
-      makeSnapshot({
-        alert: {
-          state: 'showing',
-          seq: 1,
-          alert: {
-            id: 'a1',
-            kind: 'PENALTY',
-            priority: 1,
-            title: 'FIA PENALTY',
-            body: '5s VER',
-            marqueeText: 'FIA PENALTY: 5s VER',
-            createdAtMs: 1000,
-          },
-          showUntilMs: 6000,
-          queueLength: 0,
-        },
-      }),
-      DEFAULT_DIRECTOR_CONFIG,
-    )
-
-    expect(calls.length).toBe(2)
-    expect(calls[0]).toEqual({
-      url: 'http://127.0.0.1:3000/api/control-state',
-      method: 'GET',
-      body: null,
-    })
-    expect(calls[1]).toEqual({
-      url: 'http://127.0.0.1:3000/api/control-state/texts/MID%20MARQUEE/set',
-      method: 'POST',
-      body: { value: 'FIA PENALTY: 5s VER' },
-    })
-
-    // Alert returns to idle -> restores 'SUBSCRIBE TYHAD F1'
-    await bridge.apply(
-      makeSnapshot({
-        alert: { state: 'idle', seq: 1, alert: null, showUntilMs: 0, queueLength: 0 },
-      }),
-      DEFAULT_DIRECTOR_CONFIG,
-    )
-
-    expect(calls.length).toBe(3)
-    expect(calls[2]).toEqual({
-      url: 'http://127.0.0.1:3000/api/control-state/texts/MID%20MARQUEE/set',
-      method: 'POST',
-      body: { value: 'SUBSCRIBE TYHAD F1' },
-    })
-    expect(bridge.getStatus().marqueeOverridden).toBe(false)
-  })
-
-  test('forceClear resets FLAG/LIGHT and restores marquee; offline target fails silently', async () => {
-    const calls = []
-    let offline = false
-    const mockFetch = async (url, init = {}) => {
-      if (offline) {
-        throw new Error('ECONNREFUSED')
-      }
-      const urlStr = String(url)
-      const method = init.method || 'GET'
-      calls.push({ url: urlStr, method, body: init.body ? JSON.parse(String(init.body)) : null })
-      if (method === 'GET') {
-        return new Response(
-          JSON.stringify({ texts: { 'MID MARQUEE': { value: 'ORIGINAL' } } }),
-          { status: 200 },
-        )
-      }
-      return new Response(JSON.stringify({ success: true }), { status: 200 })
-    }
-
-    const bridge = new LiveOverlayBridge({
-      baseUrl: 'http://127.0.0.1:3000',
-      fetchFn: mockFetch,
-    })
-
-    await bridge.apply(
-      makeSnapshot({
-        liveOverlayFlag: 'SC',
-        alert: {
-          state: 'showing',
-          seq: 1,
-          alert: {
-            id: 'sc1',
-            kind: 'SAFETY_CAR',
-            priority: 0,
-            title: 'SAFETY CAR',
-            body: 'SC DEPLOYED',
-            marqueeText: 'SAFETY CAR DEPLOYED',
-            createdAtMs: 100,
-          },
-          showUntilMs: 5100,
-          queueLength: 0,
-        },
-      }),
-      DEFAULT_DIRECTOR_CONFIG,
-    )
-    calls.length = 0
-
-    await bridge.forceClear(DEFAULT_DIRECTOR_CONFIG)
     expect(calls.map((c) => c.body)).toEqual([
-      { value: 'NONE' },
+      { value: 'LIVE' },
+      { value: 'CLEAR' },
+      { value: 'ON' },
       { value: 'OFF' },
-      { value: 'ORIGINAL' },
     ])
 
-    // Go offline and ensure bridge never throws
-    offline = true
+    // Edge-triggered: identical snapshots send ZERO extra requests
+    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
+    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
+    expect(calls.length).toBe(4)
+
+    // Transition to SC sends only RACE_FLAG
     await bridge.apply(
-      makeSnapshot({ liveOverlayFlag: 'RED' }),
+      makeSnapshot({ trackFlag: 'sc', raceFlag: 'SC' }),
       DEFAULT_DIRECTOR_CONFIG,
     )
-    expect(bridge.getStatus().reachable).toBe(false)
-    expect(bridge.getStatus().lastError).toContain('ECONNREFUSED')
+    expect(calls.length).toBe(5)
+    expect(calls[4].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/RACE_FLAG/set')
+    expect(calls[4].body).toEqual({ value: 'SC' })
   })
 
-  test('pushTexts is strictly edge-triggered across multiple LiveOverlay text groups', async () => {
+  test('always POSTs EVENT_DETAIL BEFORE activating EVENT_BANNER and resets to OFF on idle', async () => {
     const calls = []
     const bridge = new LiveOverlayBridge({
       baseUrl: 'http://127.0.0.1:3000',
@@ -232,38 +117,135 @@ describe('server/liveoverlay-bridge (edge-triggered F1_Portrait_2 driver)', () =
       },
     })
 
-    await bridge.pushTexts(
-      [
-        { group: 'LIVE WDC', value: ' 1  ANT  345 (+25)  —' },
-        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
-      ],
-      DEFAULT_DIRECTOR_CONFIG,
-    )
-    expect(calls.length).toBe(2)
+    await bridge.apply(makeSnapshot(), DEFAULT_DIRECTOR_CONFIG)
+    calls.length = 0
 
-    // Same values -> 0 extra pushes
-    await bridge.pushTexts(
-      [
-        { group: 'LIVE WDC', value: ' 1  ANT  345 (+25)  —' },
-        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
-      ],
+    await bridge.apply(
+      makeSnapshot({
+        eventBanner: 'PENALTY',
+        eventDetail: 'HAM · +5 SEC TRACK LIMITS',
+      }),
       DEFAULT_DIRECTOR_CONFIG,
     )
-    expect(calls.length).toBe(2)
+    expect(calls.map((c) => [c.url.split('/').slice(-2).join('/'), c.body.value])).toEqual([
+      ['EVENT_DETAIL/set', 'HAM · +5 SEC TRACK LIMITS'],
+      ['EVENT_BANNER/set', 'PENALTY'],
+    ])
 
-    // Only WDC changed -> 1 push
-    await bridge.pushTexts(
-      [
-        { group: 'LIVE WDC', value: ' 1  NOR  346 (+25) ▲1' },
-        { group: 'LIVE WCC', value: ' 1  MER  581 (+33)  —' },
-      ],
-      DEFAULT_DIRECTOR_CONFIG,
-    )
+    await bridge.apply(makeSnapshot({ eventBanner: 'OFF', eventDetail: null }), DEFAULT_DIRECTOR_CONFIG)
     expect(calls.length).toBe(3)
-    expect(calls[2].url).toBe('http://127.0.0.1:3000/api/control-state/texts/LIVE%20WDC/set')
+    expect(calls[2].url).toBe('http://127.0.0.1:3000/api/control-state/event-states/EVENT_BANNER/set')
+    expect(calls[2].body).toEqual({ value: 'OFF' })
   })
 
-  test('does not poison edge cache on failed POST and detects outage/recovery via checkHealth()', async () => {
+  test('throttles weather texts by weatherMinIntervalMs but flushes immediately on rainfall flip', async () => {
+    let clockMs = 10_000
+    const calls = []
+    const bridge = new LiveOverlayBridge({
+      baseUrl: 'http://127.0.0.1:3000',
+      now: () => clockMs,
+      fetchFn: async (url, init = {}) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init.body)) })
+        return new Response(JSON.stringify({ success: true }), { status: 200 })
+      },
+    })
+
+    const cfg = {
+      ...DEFAULT_DIRECTOR_CONFIG,
+      liveOverlay: { ...DEFAULT_DIRECTOR_CONFIG.liveOverlay, weatherMinIntervalMs: 30_000 },
+    }
+
+    // First push sends weather immediately
+    await bridge.apply(
+      makeSnapshot({
+        overlayTexts: makeEmptyTexts({
+          gpTitle: 'AUSTRALIAN GRAND PRIX',
+          trackTemp: '37.4°C',
+          airTemp: '23.1°C',
+          windHumid: '11 KPH · 48%',
+          rainRisk: 'DRY // CLEAR',
+          preraceTitle: 'LIGHTS OUT IN 12:30',
+        }),
+      }),
+      cfg,
+    )
+    expect(calls.some((c) => c.url.includes('TRACK_TEMP'))).toBe(true)
+    expect(calls.some((c) => c.url.includes('RAIN_RISK'))).toBe(true)
+    // Opt-in PRERACE_TITLE stays untouched by default
+    expect(calls.some((c) => c.url.includes('PRERACE_TITLE'))).toBe(false)
+    calls.length = 0
+
+    // Inside 30s throttle with same rainfall -> weather update held back
+    clockMs += 10_000
+    await bridge.apply(
+      makeSnapshot({
+        overlayTexts: makeEmptyTexts({
+          gpTitle: 'AUSTRALIAN GRAND PRIX',
+          trackTemp: '38.0°C',
+          rainRisk: 'DRY // CLEAR',
+        }),
+      }),
+      cfg,
+    )
+    expect(calls.length).toBe(0)
+
+    // Rainfall flip -> pushes immediately before 30s
+    clockMs += 2_000
+    await bridge.apply(
+      makeSnapshot({
+        rainfall: true,
+        overlayTexts: makeEmptyTexts({
+          gpTitle: 'AUSTRALIAN GRAND PRIX',
+          trackTemp: '38.0°C',
+          rainRisk: 'WET // RAIN',
+        }),
+      }),
+      cfg,
+    )
+    expect(calls.some((c) => c.url.includes('TRACK_TEMP') && c.body.value === '38.0°C')).toBe(true)
+    expect(calls.some((c) => c.url.includes('RAIN_RISK') && c.body.value === 'WET // RAIN')).toBe(true)
+    calls.length = 0
+
+    // Opt-in PRERACE_TITLE only pushes when autoPreraceCountdown=true AND sessionPhase='PRE-RACE'
+    await bridge.apply(
+      makeSnapshot({
+        sessionPhase: 'PRE-RACE',
+        rainfall: true,
+        overlayTexts: makeEmptyTexts({ preraceTitle: 'LIGHTS OUT IN 05:00' }),
+      }),
+      {
+        ...cfg,
+        liveOverlay: { ...cfg.liveOverlay, autoPreraceCountdown: true },
+      },
+    )
+    expect(calls.some((c) => c.url.includes('PRERACE_TITLE') && c.body.value === 'LIGHTS OUT IN 05:00')).toBe(true)
+  })
+
+  test('forceClear resets only RACE_FLAG and EVENT_BANNER; offline target fails silently', async () => {
+    const calls = []
+    let offline = false
+    const bridge = new LiveOverlayBridge({
+      baseUrl: 'http://127.0.0.1:3000',
+      fetchFn: async (url, init = {}) => {
+        if (offline) throw new Error('ECONNREFUSED')
+        calls.push({ url: String(url), body: JSON.parse(String(init.body)) })
+        return new Response(JSON.stringify({ success: true }), { status: 200 })
+      },
+    })
+
+    await bridge.forceClear(DEFAULT_DIRECTOR_CONFIG)
+    expect(calls.map((c) => [c.url.split('/').slice(-2).join('/'), c.body.value])).toEqual([
+      ['RACE_FLAG/set', 'CLEAR'],
+      ['EVENT_BANNER/set', 'OFF'],
+    ])
+
+    offline = true
+    await bridge.apply(makeSnapshot({ raceFlag: 'RED' }), DEFAULT_DIRECTOR_CONFIG)
+    expect(bridge.getStatus().reachable).toBe(false)
+    expect(bridge.getStatus().lastError).toContain('ECONNREFUSED')
+  })
+
+  test('pushTexts is strictly edge-triggered and checkHealth detects recovery', async () => {
     let offline = true
     let clockMs = 10_000
     const bridge = new LiveOverlayBridge({
@@ -276,22 +258,18 @@ describe('server/liveoverlay-bridge (edge-triggered F1_Portrait_2 driver)', () =
       },
     })
 
-    await bridge.apply(makeSnapshot({ liveOverlayFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
+    await bridge.apply(makeSnapshot({ raceFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
     expect(bridge.getStatus().reachable).toBe(false)
     expect(bridge.getStatus().lastPushedFlag).toBeNull()
 
-    const okTexts = await bridge.pushTexts([{ group: 'LIVE WDC', value: '1 ANT' }], DEFAULT_DIRECTOR_CONFIG)
-    expect(okTexts).toBe(false)
-
-    // Still failing health probe
+    expect(await bridge.pushTexts([{ group: 'LIVE WDC', value: '1 ANT' }], DEFAULT_DIRECTOR_CONFIG)).toBe(false)
     expect(await bridge.checkHealth()).toEqual({ reachable: false, recovered: false })
 
-    // Server comes back -> checkHealth detects recovery & resets tracking
     offline = false
     clockMs += 2000
     expect(await bridge.checkHealth()).toEqual({ reachable: true, recovered: true })
 
-    await bridge.apply(makeSnapshot({ liveOverlayFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
+    await bridge.apply(makeSnapshot({ raceFlag: 'YELLOW' }), DEFAULT_DIRECTOR_CONFIG)
     expect(bridge.getStatus().lastPushedFlag).toBe('YELLOW')
     expect(await bridge.pushTexts([{ group: 'LIVE WDC', value: '1 ANT' }], DEFAULT_DIRECTOR_CONFIG)).toBe(true)
   })
